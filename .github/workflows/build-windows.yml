@@ -7,6 +7,9 @@ on:
   pull_request:
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build-windows:
     runs-on: windows-latest
@@ -28,6 +31,7 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force -Path dist/KutijaK77-Windows-x64 | Out-Null
           Copy-Item "build/KutijaK77_artefacts/Release/Kutija K-77.exe" "dist/KutijaK77-Windows-x64/KutijaK77.exe"
+          Copy-Item "build/KutijaK77_artefacts/Release/Kutija K-77.exe" "dist/KutijaK77.exe"
           Copy-Item "docs/SPECIFICATION.md" "dist/KutijaK77-Windows-x64/SPECIFICATION.md"
           Copy-Item "README.md" "dist/KutijaK77-Windows-x64/README.md"
           Compress-Archive -Path "dist/KutijaK77-Windows-x64/*" -DestinationPath "dist/KutijaK77-Windows-x64.zip" -Force
@@ -38,3 +42,19 @@ jobs:
           name: KutijaK77-Windows-x64
           path: dist/KutijaK77-Windows-x64.zip
           retention-days: 90
+
+      - name: Publish Direct Download GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: pwsh
+        run: |
+          $tag = if ("${{ github.ref }}".StartsWith("refs/tags/")) { "${{ github.ref_name }}" } else { "v1.0.0" }
+          gh release view $tag 2>$null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag dist/KutijaK77.exe dist/KutijaK77-Windows-x64.zip --clobber
+          } else {
+            gh release create $tag dist/KutijaK77.exe dist/KutijaK77-Windows-x64.zip `
+              --title "Kutija K-77 $tag (Windows Standalone)" `
+              --notes "Samostalni Windows x64 program **Kutija K-77** (ST-224 emulacija s 90° Blender 3D sučeljem, 18-bit A/D-D/A, 32/16/8 kHz, 22 efekta, live resampling, Auto Sync, sekvencer, MIDI In i virtualne SmartMedia kartice). Kliknite **KutijaK77.exe** ispod za izravno preuzimanje bez instalacije."
+          }
