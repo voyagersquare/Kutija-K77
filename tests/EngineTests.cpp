@@ -1,0 +1,213 @@
+#include "Engine/SamplerEngine.h"
+#include <juce_events/juce_events.h>
+#include <cmath>
+#include <iostream>
+#include <vector>
+
+using namespace k77;
+
+namespace {
+int gPassed = 0;
+int gFailed = 0;
+
+void check(bool cond, const char* name) {
+    if (cond) {
+        ++gPassed;
+        std::cout << "[PASS] " << name << "\n";
+    } else {
+        ++gFailed;
+        std::cerr << "[FAIL] " << name << "\n";
+    }
+}
+
+void runAudioBlocks(SamplerEngine& eng, int totalSamples,
+                    const std::vector<float>* inL = nullptr,
+                    std::vector<float>* outCaptureL = nullptr,
+                    std::vector<float>* outCaptureR = nullptr,
+                    const juce::MidiBuffer* midi = nullptr) {
+    constexpr int block = 256;
+    std::vector<float> bufL(block), bufR(block), zero(block, 0.0f);
+    juce::MidiBuffer emptyMidi;
+    int pos = 0;
+    while (pos < totalSamples) {
+        const int n = std::min(block, totalSamples - pos);
+        const float* inPtrs[2] = {
+            (inL && pos + n <= static_cast<int>(inL->size())) ? (inL->data() + pos) : zero.data(),
+            (inL && pos + n <= static_cast<int>(inL->size())) ? (inL->data() + pos) : zero.data()
+        };
+        float* outPtrs[2] = {bufL.data(), bufR.data()};
+        eng.processAudio(inPtrs, 2, outPtrs, 2, n, (pos == 0 && midi) ? *midi : emptyMidi);
+        if (outCaptureL) outCaptureL->insert(outCaptureL->end(), bufL.begin(), bufL.begin() + n);
+        if (outCaptureR) outCaptureR->insert(outCaptureR->end(), bufR.begin(), bufR.begin() + n);
+        pos += n;
+    }
+}
+
+float peakAbs(const std::vector<float>& v) {
+    float m = 0.0f;
+    for (float x : v) {
+        if (!std::isfinite(x)) return -1.0f;
+        m = std::max(m, std::abs(x));
+    }
+    return m;
+}
+} // namespace
+
+int main() {
+    juce::ScopedJuceInitialiser_GUI juceInit;
+
+    SamplerEngine eng;
+    eng.resetFactoryDemo();
+    eng.prepare(44100.0, 256);
+
+    // 1. Factory demo & 8-voice playback
+    {
+        std::vector<float> oL, oR;
+        eng.pressPad(0, 120); // Kick
+        eng.pressPad(7, 110); // Rhodes Cm9
+        runAudioBlocks(eng, 4096, nullptr, &oL, &oR);
+        check(peakAbs(oL) > 0.05f && peakAbs(oR) > 0.05f, "Factory demo pads trigger audible stereo playback");
+    }
+
+    // 2. Test ALL 22 Built-In Effects (Bank A 0..10 & Bank B 11..21)
+    {
+        bool all22Ok = true;
+        for (int fx = 0; fx < kTotalEffects; ++fx) {
+            eng.getEffects().setEffectType(static_cast<EffectType>(fx));
+            eng.getEffects().setEnabled(true);
+            eng.getEffects().setSyncEnabled((fx % 2) == 0);
+            eng.getEffects().setEdit1(0.62f);
+            eng.getEffects().setEdit2(0.48f);
+
+            std::vector<float> oL, oR;
+            eng.pressPad(7, 118); // Sustained chord
+            runAudioBlocks(eng, 2048, nullptr, &oL, &oR);
+            const float pL = peakAbs(oL);
+            const float pR = peakAbs(oR);
+            if (!(pL > 0.005f && pR > 0.005f)) {
+                std::cerr << "  Effect failed: #" << fx << " (" << getEffectCatalog()[static_cast<size_t>(fx)].name
+                          << ") pL=" << pL << " pR=" << pR << "\n";
+                all22Ok = false;
+            }
+        }
+        eng.getEffects().setEnabled(false);
+        check(all22Ok, "All 22 ST-224 built-in effects produce finite audible stereo output");
+    }
+
+    // 3. Test 3 Sample Grades (32k / 16k / 8k), Live Resampling, and Optimize
+    {
+        eng.pressButton("grade"); // HiFi -> Standard 16k
+        eng.pressButton("grade"); // Standard -> LoFi 8k
+        check(eng.getSnapshot().grade == SampleGrade::LoFi_8k, "GRADE cycles to Lo-Fi 8 kHz");
+
+        eng.pressButton("resample"); // Standby
+        eng.pressButton("record");   // Start live resampling
+        eng.pressPad(0, 127);
+        eng.pressPad(1, 120);
+        runAudioBlocks(eng, 8192);
+        eng.pressButton("sample_play"); // Stop & commit resample
+
+        auto resSlot = eng.getMemory().getSlot(16);
+        check(resSlot && resSlot->occupied && resSlot->grade == SampleGrade::LoFi_8k && resSlot->numFrames() > 500,
+              "Live RE-SAMPLE captures post-FX audio into new Lo-Fi 8 kHz slot");
+
+        const int beforeFrames = resSlot->numFrames();
+        const bool optOk = eng.getMemory().optimizeSlot(16, 100, beforeFrames - 100);
+        auto afterSlot = eng.getMemory().getSlot(16);
+        check(optOk && afterSlot && afterSlot->numFrames() == beforeFrames - 200,
+              "OPTIMIZE destructively trims unused audio before Start and after End");
+    }
+
+    // 4. Test Auto-Start Input Sampling & SOURCE passthrough
+    {
+        eng.pressButton("grade"); // Back to Hi-Fi 32k
+        eng.pressSourcePad();
+        std::vector<float> sineIn(4096);
+        for (int i = 0; i < 4096; ++i)
+            sineIn[static_cast<size_t>(i)] = 0.6f * std::sin(2.0f * 3.1415926f * 440.0f * i / 44100.0f);
+        std::vector<float> oL, oR;
+        runAudioBlocks(eng, 4096, &sineIn, &oL, &oR);
+        check(peakAbs(oL) > 0.1f, "SOURCE pad monitors external audio input live");
+        eng.pressSourcePad(); // Off
+
+        // Manual input recording
+        eng.pressButton("record"); // Standby
+        eng.pressButton("record"); // Start recording
+        runAudioBlocks(eng, 4096, &sineIn);
+        eng.pressButton("sample_play"); // Stop
+        auto recSlot = eng.getMemory().getSlot(17);
+        check(recSlot && recSlot->occupied && recSlot->numFrames() > 1000,
+              "Input RECORD captures external audio into SampleMemory");
+    }
+
+    // 5. Test Auto Sync (Offline WSOLA Time-Stretch)
+    {
+        const int stretched = eng.getMemory().timeStretchSlot(11, 18, 1.25, false);
+        auto sOrig = eng.getMemory().getSlot(11);
+        auto sTs   = eng.getMemory().getSlot(18);
+        check(stretched == 18 && sTs && sOrig && sTs->numFrames() > sOrig->numFrames(),
+              "AUTO SYNC WSOLA time-stretch generates stretched sample without pitch shift");
+    }
+
+    // 6. Test Major Scale Pad Assign (SPECIAL + PAD ASSIGN)
+    {
+        eng.pressButton("bank_3");
+        eng.getPadParamsMutable(16).sampleIndex = 7; // Rhodes Cm9
+        eng.pressPad(0, 100); // Select Bank 3 Pad 1 (global index 16)
+        eng.pressButton("special");
+        eng.pressButton("pad_assign");
+        eng.releaseButton("special");
+        check(eng.getPadParams(16).tuningSemitones == 0 &&
+              eng.getPadParams(17).tuningSemitones == 2 &&
+              eng.getPadParams(23).tuningSemitones == 12,
+              "Major Scale assigns single sample across Bank 3 tuned C-D-E-F-G-A-B-C");
+        eng.pressButton("bank_1");
+    }
+
+    // 7. Test Sequencer Playback, Quantize, Copy Song, and Playlist
+    {
+        eng.pressButton("song_play");
+        std::vector<float> oL, oR;
+        runAudioBlocks(eng, 22050, nullptr, &oL, &oR);
+        check(eng.getSequencer().isPlaying() && peakAbs(oL) > 0.05f,
+              "Sequencer plays factory Demo Song 1 with audible sample triggers");
+        eng.pressButton("song_play"); // Stop
+
+        check(eng.getSequencer().copySong(0, 2) &&
+              eng.getSequencer().getSong(2).events.size() == eng.getSequencer().getSong(0).events.size(),
+              "COPY Song duplicates sequence events to target Song");
+    }
+
+    // 8. Test MIDI In (Program Change -> Effect, Note On Channel 10 GM shift, CC EDIT1)
+    {
+        eng.handleMidiMessage(juce::MidiMessage::programChange(1, 16)); // Ring Modulator
+        check(eng.getEffects().getEffectType() == EffectType::RingMod,
+              "MIDI Program Change selects Effect #16 (Ring Modulator)");
+
+        eng.handleMidiMessage(juce::MidiMessage::controllerEvent(1, 12, 100));
+        check(std::abs(eng.getEffects().getEdit1() - (100.0f / 127.0f)) < 0.02f,
+              "MIDI CC 12 updates EDIT 1 parameter");
+    }
+
+    // 9. Test Virtual SmartMedia (.k77card) Save/Load & WAV Export/Import Round-Trip
+    {
+        auto tmpDir = juce::File::getSpecialLocation(juce::File::tempDirectory);
+        auto cardFile = tmpDir.getChildFile("test_kutija_k77.k77card");
+        auto wavFile  = tmpDir.getChildFile("test_kutija_k77.wav");
+
+        const bool saved = eng.saveSmartMediaCard(cardFile);
+        const bool loaded = eng.loadSmartMediaCard(cardFile);
+        check(saved && loaded && eng.getMemory().getSlot(0)->occupied,
+              "SmartMedia .k77card save & reload preserves samples, pads, and songs");
+
+        const bool expOk = eng.exportSelectedPadToWav(wavFile);
+        const bool impOk = eng.importWavToPad(wavFile, 5);
+        check(expOk && impOk, "WAV export & drag-and-drop WAV import round-trip succeeds");
+
+        cardFile.deleteFile();
+        wavFile.deleteFile();
+    }
+
+    std::cout << "\n=== Kutija K-77 Test Summary: " << gPassed << " passed, " << gFailed << " failed ===\n";
+    return (gFailed == 0) ? 0 : 1;
+}

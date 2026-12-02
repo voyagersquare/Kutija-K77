@@ -1,0 +1,40 @@
+name: Build Windows Standalone (Kutija K-77)
+
+on:
+  push:
+    branches: [ main, master ]
+    tags: [ 'v*' ]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure CMake (MSVC x64 Release)
+        run: cmake -B build -G "Visual Studio 17 2022" -A x64
+
+      - name: Build KutijaK77.exe and Tests
+        run: cmake --build build --config Release --parallel
+
+      - name: Run DSP & Engine Unit Tests
+        run: .\build\KutijaK77_Tests_artefacts\Release\KutijaK77_Tests.exe
+
+      - name: Package Standalone Windows Release
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist/KutijaK77-Windows-x64 | Out-Null
+          Copy-Item "build/KutijaK77_artefacts/Release/Kutija K-77.exe" "dist/KutijaK77-Windows-x64/KutijaK77.exe"
+          Copy-Item "docs/SPECIFICATION.md" "dist/KutijaK77-Windows-x64/SPECIFICATION.md"
+          Copy-Item "README.md" "dist/KutijaK77-Windows-x64/README.md"
+          Compress-Archive -Path "dist/KutijaK77-Windows-x64/*" -DestinationPath "dist/KutijaK77-Windows-x64.zip" -Force
+
+      - name: Upload KutijaK77.exe Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: KutijaK77-Windows-x64
+          path: dist/KutijaK77-Windows-x64.zip
+          retention-days: 90

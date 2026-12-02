@@ -1,0 +1,107 @@
+#pragma once
+#include "Types.h"
+#include <array>
+#include <functional>
+#include <vector>
+
+namespace k77 {
+
+class Sequencer {
+public:
+    using PadTriggerCallback = std::function<void(int padIndex, uint8_t velocity, bool isNoteOn)>;
+
+    Sequencer();
+
+    void prepare(double sampleRate);
+    void setPadCallback(PadTriggerCallback cb) { padCallback_ = std::move(cb); }
+
+    // Transport & Song selection
+    void selectSong(int songIdx);
+    int  getCurrentSongIndex() const { return currentSong_; }
+    SongData& getCurrentSong() { return songs_[static_cast<size_t>(currentSong_)]; }
+    const SongData& getCurrentSong() const { return songs_[static_cast<size_t>(currentSong_)]; }
+    SongData& getSong(int idx) { return songs_[static_cast<size_t>(std::clamp(idx, 0, kNumSongs - 1))]; }
+    const SongData& getSong(int idx) const { return songs_[static_cast<size_t>(std::clamp(idx, 0, kNumSongs - 1))]; }
+
+    void startPlayback(bool record);
+    void stop();
+    bool isPlaying() const { return playing_; }
+    bool isRecording() const { return recording_; }
+    bool isInPreCount() const { return inPreCount_; }
+
+    // Playlist mode: pads 1..8 trigger songs 1..8; loopCurrent loops the active song
+    void setPlaylistMode(bool on);
+    bool isPlaylistMode() const { return playlistMode_; }
+    void setPlaylistLoop(bool loop) { playlistLoop_ = loop; }
+    bool isPlaylistLoop() const { return playlistLoop_; }
+    void triggerPlaylistSong(int songIdx);
+
+    // Tempo & Tap BPM
+    void   setBpm(double bpm);
+    double getBpm() const { return songs_[static_cast<size_t>(currentSong_)].bpm; }
+    void   tapBpm(double nowSeconds);
+
+    // Real-time event recording from pad/MIDI presses
+    void recordPadEvent(int padIndex, uint8_t velocity, bool isNoteOn);
+
+    // Song management (COPY, DELETE, capacity)
+    int  getTotalEventCount() const;
+    bool copySong(int srcIdx, int dstIdx);
+    void clearSong(int idx);
+    void loadFactoryDemoSongs();
+
+    // MIDI Clock sync
+    void setMidiClockSync(bool enable) { midiClockSync_ = enable; }
+    bool isMidiClockSync() const { return midiClockSync_; }
+    void handleMidiClockTick(double nowSeconds);
+    void handleMidiStart();
+    void handleMidiStop();
+    void handleMidiContinue();
+    void handleMidiSongPosition(int sixteenthNotes);
+
+    // Current position readout (1-based measure & beat)
+    int getCurrentMeasure() const { return currentMeasure_; }
+    int getCurrentBeat() const { return currentBeat_; }
+
+    // Advance sequencer by 1 audio sample and return metronome click audio (mono)
+    float processSample();
+
+private:
+    int64_t applyQuantizeAndSwing(int64_t rawTick, const SongData& song) const;
+    void fireEventsInTickRange(int64_t fromTick, int64_t toTick);
+    void triggerClick(bool accented);
+
+    std::array<SongData, kNumSongs> songs_;
+    int    currentSong_   = 0;
+    double sampleRate_    = 44100.0;
+    bool   playing_       = false;
+    bool   recording_     = false;
+    bool   inPreCount_    = false;
+    bool   playlistMode_  = false;
+    bool   playlistLoop_  = false;
+    int    queuedPlaylistSong_ = -1;
+
+    double tickPos_       = 0.0;
+    int64_t lastTick_     = -1;
+    double preCountTicksRemaining_ = 0.0;
+
+    int currentMeasure_   = 1;
+    int currentBeat_      = 1;
+
+    // Metronome click synth state
+    float clickEnv_       = 0.0f;
+    double clickPhase_    = 0.0;
+    double clickFreq_     = 1400.0;
+
+    // Tap BPM history
+    std::array<double, 4> tapTimes_{};
+    int tapCount_         = 0;
+
+    // MIDI Clock
+    bool   midiClockSync_ = false;
+    double lastClockTime_ = -1.0;
+
+    PadTriggerCallback padCallback_;
+};
+
+} // namespace k77

@@ -1,0 +1,16 @@
+# Build directories
+build/
+cmake-build-*/
+out/
+
+# Blender backups & temporary files
+blender/*.blend1
+blender/*.blend2
+blender/__pycache__/
+*.pyc
+
+# IDE / OS
+.vscode/
+.vs/
+.DS_Store
+Thumbs.db

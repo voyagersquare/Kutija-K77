@@ -1,0 +1,368 @@
+#include "Sequencer.h"
+#include <algorithm>
+#include <cmath>
+
+namespace k77 {
+
+namespace {
+constexpr double kTwoPi = 6.28318530717958647692;
+}
+
+Sequencer::Sequencer() {
+    loadFactoryDemoSongs();
+}
+
+void Sequencer::prepare(double sampleRate) {
+    sampleRate_ = std::max(8000.0, sampleRate);
+}
+
+void Sequencer::selectSong(int songIdx) {
+    currentSong_ = std::clamp(songIdx, 0, kNumSongs - 1);
+    if (!playing_) {
+        tickPos_ = 0.0;
+        lastTick_ = -1;
+        currentMeasure_ = 1;
+        currentBeat_ = 1;
+    }
+}
+
+void Sequencer::startPlayback(bool record) {
+    auto& song = getCurrentSong();
+    playing_ = true;
+    recording_ = record;
+    tickPos_ = 0.0;
+    lastTick_ = -1;
+    currentMeasure_ = 1;
+    currentBeat_ = 1;
+    queuedPlaylistSong_ = -1;
+
+    if (record && song.preCount > 0) {
+        inPreCount_ = true;
+        preCountTicksRemaining_ = static_cast<double>(song.preCount * song.beatsPerBar * kPpqn);
+        triggerClick(true);
+    } else {
+        inPreCount_ = false;
+        preCountTicksRemaining_ = 0.0;
+        if (record && song.clickVolume > 0) triggerClick(true);
+    }
+}
+
+void Sequencer::stop() {
+    playing_ = false;
+    recording_ = false;
+    inPreCount_ = false;
+    tickPos_ = 0.0;
+    lastTick_ = -1;
+    currentMeasure_ = 1;
+    currentBeat_ = 1;
+    queuedPlaylistSong_ = -1;
+}
+
+void Sequencer::setPlaylistMode(bool on) {
+    playlistMode_ = on;
+    if (!on) queuedPlaylistSong_ = -1;
+}
+
+void Sequencer::triggerPlaylistSong(int songIdx) {
+    songIdx = std::clamp(songIdx, 0, kNumSongs - 1);
+    if (!playing_) {
+        currentSong_ = songIdx;
+        startPlayback(false);
+    } else {
+        queuedPlaylistSong_ = songIdx;
+    }
+}
+
+void Sequencer::setBpm(double bpm) {
+    songs_[static_cast<size_t>(currentSong_)].bpm = std::clamp(bpm, 40.0, 250.0);
+}
+
+void Sequencer::tapBpm(double nowSeconds) {
+    if (tapCount_ > 0 && (nowSeconds - tapTimes_[static_cast<size_t>(tapCount_ - 1)]) > 2.0) {
+        tapCount_ = 0;
+    }
+    if (tapCount_ < 4) {
+        tapTimes_[static_cast<size_t>(tapCount_++)] = nowSeconds;
+    } else {
+        for (int i = 0; i < 3; ++i) tapTimes_[static_cast<size_t>(i)] = tapTimes_[static_cast<size_t>(i + 1)];
+        tapTimes_[3] = nowSeconds;
+    }
+    if (tapCount_ >= 2) {
+        double sum = 0.0;
+        for (int i = 1; i < tapCount_; ++i) sum += (tapTimes_[static_cast<size_t>(i)] - tapTimes_[static_cast<size_t>(i - 1)]);
+        const double avg = sum / static_cast<double>(tapCount_ - 1);
+        if (avg > 0.15 && avg < 2.0) {
+            setBpm(std::round((60.0 / avg) * 10.0) / 10.0);
+        }
+    }
+}
+
+int64_t Sequencer::applyQuantizeAndSwing(int64_t rawTick, const SongData& song) const {
+    int64_t t = rawTick + song.shiftTicks;
+    const int64_t total = std::max<int64_t>(kPpqn, song.totalTicks());
+    while (t < 0) t += total;
+    t %= total;
+
+    const int step = quantizeStepTicks(song.quantize);
+    if (step > 1) {
+        t = ((t + step / 2) / step) * step;
+        t %= total;
+    }
+
+    // Apply swing to off-beat 16th/8th subdivisions
+    if (song.swingPct > 50) {
+        const int swingGrid = (song.quantize == QuantizeMode::Q_8) ? (kPpqn / 2) : (kPpqn / 4);
+        const int64_t pairLen = swingGrid * 2;
+        const int64_t posInPair = t % pairLen;
+        if (std::abs(posInPair - swingGrid) <= swingGrid / 3) {
+            const int64_t delay = static_cast<int64_t>(std::round(((song.swingPct - 50.0) / 50.0) * (swingGrid * 0.65)));
+            t = (t + delay) % total;
+        }
+    }
+    return t;
+}
+
+void Sequencer::recordPadEvent(int padIndex, uint8_t velocity, bool isNoteOn) {
+    if (!playing_ || !recording_ || inPreCount_) return;
+    if (getTotalEventCount() >= kMaxSeqEvents) return;
+
+    auto& song = getCurrentSong();
+    const int64_t tick = applyQuantizeAndSwing(static_cast<int64_t>(std::round(tickPos_)), song);
+
+    SongEvent ev;
+    ev.tick     = tick;
+    ev.padIndex = std::clamp(padIndex, 0, kTotalPads - 1);
+    ev.velocity = std::clamp<uint8_t>(velocity, 1, 127);
+    ev.isNoteOn = isNoteOn;
+
+    song.events.push_back(ev);
+    std::stable_sort(song.events.begin(), song.events.end(),
+                     [](const SongEvent& a, const SongEvent& b) { return a.tick < b.tick; });
+}
+
+int Sequencer::getTotalEventCount() const {
+    int total = 0;
+    for (const auto& s : songs_) total += static_cast<int>(s.events.size());
+    return total;
+}
+
+bool Sequencer::copySong(int srcIdx, int dstIdx) {
+    if (srcIdx < 0 || srcIdx >= kNumSongs || dstIdx < 0 || dstIdx >= kNumSongs || srcIdx == dstIdx)
+        return false;
+    const auto& src = songs_[static_cast<size_t>(srcIdx)];
+    auto& dst = songs_[static_cast<size_t>(dstIdx)];
+    const int projected = getTotalEventCount() - static_cast<int>(dst.events.size()) + static_cast<int>(src.events.size());
+    if (projected > kMaxSeqEvents) return false;
+    dst = src;
+    return true;
+}
+
+void Sequencer::clearSong(int idx) {
+    if (idx < 0 || idx >= kNumSongs) return;
+    songs_[static_cast<size_t>(idx)].events.clear();
+}
+
+void Sequencer::loadFactoryDemoSongs() {
+    for (auto& s : songs_) {
+        s = SongData{};
+    }
+
+    // Demo Song 1 (index 0): 2-bar 92 BPM classic 90s Boom-Bap groove using Bank 1 pads!
+    {
+        auto& s = songs_[0];
+        s.barLength = 2;
+        s.beatsPerBar = 4;
+        s.bpm = 92.0;
+        s.swingPct = 58;
+        s.quantize = QuantizeMode::Q_16;
+        auto add = [&](int bar, int step16, int pad, uint8_t vel) {
+            SongEvent e;
+            e.tick = static_cast<int64_t>(bar) * 4 * kPpqn + static_cast<int64_t>(step16) * (kPpqn / 4);
+            e.padIndex = pad;
+            e.velocity = vel;
+            e.isNoteOn = true;
+            s.events.push_back(e);
+        };
+        for (int b = 0; b < 2; ++b) {
+            // Kick (Pad 1 = idx 0)
+            add(b, 0, 0, 122);
+            add(b, 7, 0, 108);
+            add(b, 10, 0, 118);
+            if (b == 1) add(b, 14, 0, 98);
+            // Snare (Pad 2 = idx 1)
+            add(b, 4, 1, 118);
+            add(b, 12, 1, 122);
+            // Closed Hat (Pad 3 = idx 2) on 8ths
+            for (int h = 0; h < 16; h += 2) add(b, h, 2, (h % 4 == 0) ? 95 : 74);
+            // Open Hat (Pad 4 = idx 3) on last 16th of bar 2
+            if (b == 1) add(b, 14, 3, 88);
+            // Sub Bass (Pad 7 = idx 6) + Rhodes Cm9 (Pad 8 = idx 7)
+            add(b, 0, 6, 110);
+            add(b, 10, 6, 100);
+            if (b == 0) add(b, 0, 7, 104);
+            if (b == 1) add(b, 6, 7, 94);
+        }
+        std::stable_sort(s.events.begin(), s.events.end(),
+                         [](const SongEvent& a, const SongEvent& b) { return a.tick < b.tick; });
+    }
+
+    // Demo Song 2 (index 1): 2-bar 124 BPM Jungle/Breakbeat chop groove
+    {
+        auto& s = songs_[1];
+        s.barLength = 2;
+        s.beatsPerBar = 4;
+        s.bpm = 124.0;
+        s.swingPct = 52;
+        auto add = [&](int bar, int step16, int pad, uint8_t vel) {
+            SongEvent e;
+            e.tick = static_cast<int64_t>(bar) * 4 * kPpqn + static_cast<int64_t>(step16) * (kPpqn / 4);
+            e.padIndex = pad;
+            e.velocity = vel;
+            e.isNoteOn = true;
+            s.events.push_back(e);
+        };
+        for (int b = 0; b < 2; ++b) {
+            add(b, 0, 0, 124);
+            add(b, 6, 0, 112);
+            add(b, 10, 0, 116);
+            add(b, 4, 4, 112);  // Clap
+            add(b, 12, 1, 120); // Snare
+            add(b, 15, 5, 92);  // Rimshot ghost
+            for (int h = 0; h < 16; h += 2) add(b, h, 2, 85);
+            if (b == 0) add(b, 0, 8, 100);  // Bank 2 Rhodes F13
+            if (b == 1) add(b, 8, 9, 98);   // Bank 2 Brass Hit
+        }
+        std::stable_sort(s.events.begin(), s.events.end(),
+                         [](const SongEvent& a, const SongEvent& b) { return a.tick < b.tick; });
+    }
+}
+
+void Sequencer::handleMidiClockTick(double nowSeconds) {
+    if (!midiClockSync_) return;
+    if (lastClockTime_ > 0.0) {
+        const double dt = nowSeconds - lastClockTime_;
+        // 24 MIDI clock pulses per quarter note
+        if (dt > 0.002 && dt < 0.2) {
+            const double instBpm = 60.0 / (dt * 24.0);
+            const double cur = getBpm();
+            setBpm(cur * 0.85 + instBpm * 0.15);
+        }
+    }
+    lastClockTime_ = nowSeconds;
+}
+
+void Sequencer::handleMidiStart() {
+    if (midiClockSync_) startPlayback(false);
+}
+
+void Sequencer::handleMidiStop() {
+    if (midiClockSync_) stop();
+}
+
+void Sequencer::handleMidiContinue() {
+    if (midiClockSync_) playing_ = true;
+}
+
+void Sequencer::handleMidiSongPosition(int sixteenthNotes) {
+    if (!midiClockSync_) return;
+    tickPos_ = static_cast<double>(sixteenthNotes * (kPpqn / 4));
+    lastTick_ = static_cast<int64_t>(tickPos_) - 1;
+}
+
+void Sequencer::triggerClick(bool accented) {
+    clickEnv_   = 1.0f;
+    clickPhase_ = 0.0;
+    clickFreq_  = accented ? 1760.0 : 1175.0;
+}
+
+void Sequencer::fireEventsInTickRange(int64_t fromTick, int64_t toTick) {
+    if (!padCallback_) return;
+    const auto& events = getCurrentSong().events;
+    for (const auto& ev : events) {
+        if (ev.tick > fromTick && ev.tick <= toTick) {
+            padCallback_(ev.padIndex, ev.velocity, ev.isNoteOn);
+        }
+    }
+}
+
+float Sequencer::processSample() {
+    // Generate metronome click audio even if stopping tail
+    float clickOut = 0.0f;
+    const auto& song = getCurrentSong();
+    if (clickEnv_ > 0.0005f && song.clickVolume > 0) {
+        clickPhase_ += kTwoPi * clickFreq_ / sampleRate_;
+        clickOut = static_cast<float>(std::sin(clickPhase_)) * clickEnv_ * (song.clickVolume / 10.0f) * 0.45f;
+        clickEnv_ *= static_cast<float>(std::exp(-1.0 / (sampleRate_ * 0.018)));
+    }
+
+    if (!playing_) return clickOut;
+
+    const double ticksPerSample = (song.bpm / 60.0) * kPpqn / sampleRate_;
+
+    if (inPreCount_) {
+        const int prevBeatIdx = static_cast<int>(std::floor(preCountTicksRemaining_ / kPpqn));
+        preCountTicksRemaining_ -= ticksPerSample;
+        const int nextBeatIdx = static_cast<int>(std::floor(preCountTicksRemaining_ / kPpqn));
+        if (preCountTicksRemaining_ <= 0.0) {
+            inPreCount_ = false;
+            tickPos_ = 0.0;
+            lastTick_ = -1;
+            if (song.clickVolume > 0) triggerClick(true);
+        } else if (nextBeatIdx != prevBeatIdx && song.clickVolume > 0) {
+            triggerClick((nextBeatIdx % song.beatsPerBar) == 0);
+        }
+        return clickOut;
+    }
+
+    const int64_t total = std::max<int64_t>(kPpqn, song.totalTicks());
+    const int64_t prevBeatTotal = (lastTick_ < 0) ? -1 : (lastTick_ / kPpqn);
+
+    tickPos_ += ticksPerSample;
+    int64_t curTick = static_cast<int64_t>(std::floor(tickPos_));
+
+    if (curTick >= total) {
+        // Fire remaining events up to end of song
+        fireEventsInTickRange(lastTick_, total - 1);
+
+        if (playlistMode_ && queuedPlaylistSong_ >= 0) {
+            currentSong_ = queuedPlaylistSong_;
+            queuedPlaylistSong_ = -1;
+            tickPos_ = 0.0;
+            lastTick_ = -1;
+        } else if (playlistMode_ && !playlistLoop_) {
+            // Advance to next non-empty song or stop
+            int nextSong = (currentSong_ + 1) % kNumSongs;
+            if (!songs_[static_cast<size_t>(nextSong)].events.empty()) {
+                currentSong_ = nextSong;
+                tickPos_ = 0.0;
+                lastTick_ = -1;
+            } else {
+                stop();
+                return clickOut;
+            }
+        } else {
+            // Loop current song seamlessly
+            tickPos_ -= static_cast<double>(total);
+            lastTick_ = -1;
+        }
+        curTick = static_cast<int64_t>(std::floor(tickPos_));
+    }
+
+    if (curTick > lastTick_) {
+        fireEventsInTickRange(lastTick_, curTick);
+        const int64_t curBeatTotal = curTick / kPpqn;
+        if (curBeatTotal != prevBeatTotal) {
+            const int bpb = std::max(2, getCurrentSong().beatsPerBar);
+            currentMeasure_ = static_cast<int>(curBeatTotal / bpb) + 1;
+            currentBeat_    = static_cast<int>(curBeatTotal % bpb) + 1;
+            if (recording_ && getCurrentSong().clickVolume > 0) {
+                triggerClick(currentBeat_ == 1);
+            }
+        }
+        lastTick_ = curTick;
+    }
+
+    return clickOut;
+}
+
+} // namespace k77
