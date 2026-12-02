@@ -18,18 +18,25 @@ Svaki push na repozitorij automatski pokreće GitHub Actions workflow (`.github/
 - **MIDI In:** Note za 24 pada (s GM pomakom na kanalu 10), CC (`1/12` Edit 1, `13` Edit 2, `14` BPM, `80/91` FX On/Off), Program Change (`0–21` efekti), Polyphonic Aftertouch i MIDI Clock/SPP.
 - **Windows pogodnosti:** Puna podrška za **sve ASIO drivere** (Steinberg ASIO SDK + ASIO Control Panel + višekanalni ASIO ulazi/izlazi), WASAPI i DirectSound uz automatsko pamćenje Audio/MIDI postavki, drag-and-drop uvoz `.wav/.aiff/.flac` izravno na padove, eksport `.wav`, spremanje/učitavanje virtualnih SmartMedia kartica (`.k77card`) te 16 tvorničkih demo uzoraka + 2 demo Songa.
 
-## Prečaci na PC tipkovnici
+## Prečaci na PC tipkovnici (QWERTY i hrvatski QWERTZ)
 | Tipka | Funkcija |
 |---|---|
 | `Q` `W` `E` `R` | Gornji red padova: **Pad 1, 3, 5, 7** |
-| `Z` | **SOURCE** (vanjski audio ulaz) |
 | `A` `S` `D` `F` | Donji red padova: **Pad 2, 4, 6, 8** |
-| `1` / `2` / `3` | **BANK 1 / BANK 2 / BANK 3** |
-| `Space` | **SONG PLAY/STOP** |
+| `Z` ili `Y` | **SOURCE** (vanjski audio ulaz) |
 | `L` | **LOOP/MARK** |
-| `X` | **EFFECT ON/OFF** |
-| `↑` / `↓` | **EDIT 1** kotačić gore / dolje |
-| `Esc` | **EXIT** |
+| `1` / `2` / `3` | **BANK 1 / BANK 2 / BANK 3** |
+| `↑` / `↓` | **EDIT 1** kotačić gore / dolje (`Shift` = fino 1%) |
+| `←` / `→` | **EDIT 2** potenciometar lijevo / desno (`Shift` = fino 1%) |
+| `,` / `.` ili `PgDn` / `PgUp` | **EFFECT** selektor (11 pozicija) |
+| `X` / `V` / `C` / `N` | **EFFECT ON/OFF** / **Bank A-B** / **SYNC** / **PAD ENABLE** |
+| `P` / `O` | **PAD FUNCTION** / **SONG FUNCTION** |
+| `-` / `+` (ili `=`) | Smanji / Povećaj vrijednost (ili BPM) |
+| `0` (držati) | **SPECIAL** modifikator (npr. `0` + `H` = Major Scale) |
+| `I` / `U` / `K` | **RECORD** / **RE-SAMPLE** / **SAMPLE PLAY/STOP** |
+| `G` / `M` / `H` | **GRADE** / **MONO/STEREO** / **PAD ASSIGN** |
+| `Space` / `Enter` | **SONG PLAY/STOP** / **SONG REC** |
+| `T` / `J` / `B` / `Esc` | **TAP BPM** / **AUTO SYNC** / **PLAYLIST** / **EXIT** |
 
 ## Ručna kompilacija (Windows / Linux)
 ```bash

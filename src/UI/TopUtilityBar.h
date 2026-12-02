@@ -19,6 +19,7 @@ public:
 
 private:
     void timerCallback() override;
+    void showKeysPopup();
 
     SamplerEngine& engine_;
     juce::TextButton btnAudioMidi_{"Audio / MIDI"};
@@ -29,6 +30,7 @@ private:
     juce::ToggleButton chk18Bit_{"18-bit"};
     juce::ToggleButton chkExtRam_{"Ext RAM"};
     juce::TextButton btnDemo_{"Demo Kit"};
+    juce::TextButton btnKeys_{"Keys"};
     juce::Label      statusLabel_;
 };
 

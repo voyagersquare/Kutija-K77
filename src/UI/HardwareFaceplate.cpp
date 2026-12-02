@@ -14,6 +14,9 @@ HardwareFaceplate::HardwareFaceplate(SamplerEngine& engine) : engine_(engine) {
     loadAssetsAndLayout();
     snap_ = engine_.getSnapshot();
     startTimerHz(45);
+    juce::MessageManager::callAsync([safe = juce::Component::SafePointer<HardwareFaceplate>(this)] {
+        if (safe != nullptr) safe->grabKeyboardFocus();
+    });
 }
 
 void HardwareFaceplate::loadAssetsAndLayout() {
@@ -505,9 +508,12 @@ void HardwareFaceplate::mouseWheelMove(const juce::MouseEvent& e, const juce::Mo
 }
 
 bool HardwareFaceplate::keyPressed(const juce::KeyPress& key) {
+    const int code = key.getKeyCode();
     const int ch = std::tolower(static_cast<unsigned char>(key.getTextCharacter()));
+    const bool shift = key.getModifiers().isShiftDown();
+
     // Top row: Q W E R -> Pads 1, 3, 5, 7 (matching physical ST-224 layout!)
-    // Bottom row: Z -> SOURCE, A S D F -> Pads 2, 4, 6, 8
+    // Bottom row: A S D F -> Pads 2, 4, 6, 8
     int padIdx = -1;
     if (ch == 'q') padIdx = 0;
     else if (ch == 'a') padIdx = 1;
@@ -526,16 +532,80 @@ bool HardwareFaceplate::keyPressed(const juce::KeyPress& key) {
         return true;
     }
 
-    if (ch == 'z') { engine_.pressSourcePad(); return true; }
+    // EDIT 1 wheel (Up / Down arrows, Shift = fine 1% step)
+    const float editStep = shift ? 0.01f : 0.05f;
+    if (code == juce::KeyPress::upKey)    { engine_.nudgeEdit1(+editStep); return true; }
+    if (code == juce::KeyPress::downKey)  { engine_.nudgeEdit1(-editStep); return true; }
+
+    // EDIT 2 knob (Left / Right arrows, Shift = fine 1% step)
+    if (code == juce::KeyPress::rightKey) { engine_.setEdit2Knob(snap_.edit2Value + editStep); return true; }
+    if (code == juce::KeyPress::leftKey)  { engine_.setEdit2Knob(snap_.edit2Value - editStep); return true; }
+
+    // EFFECT 11-position dial (PageUp/PageDown or ',' / '.')
+    if (code == juce::KeyPress::pageUpKey || ch == '.') {
+        engine_.setEffectDial((snap_.effectDialIndex + 1) % kNumEffectsPerBank);
+        return true;
+    }
+    if (code == juce::KeyPress::pageDownKey || ch == ',') {
+        engine_.setEffectDial((snap_.effectDialIndex + kNumEffectsPerBank - 1) % kNumEffectsPerBank);
+        return true;
+    }
+
+    // Value '-' / '+' (works on both QWERTY, Croatian QWERTZ, and Numpad)
+    if (ch == '-' || code == juce::KeyPress::numberPadSubtract) {
+        engine_.pressButton("minus"); return true;
+    }
+    if (ch == '+' || ch == '=' || code == juce::KeyPress::numberPadAdd) {
+        engine_.pressButton("plus"); return true;
+    }
+
+    // SOURCE pad (both Z and Y so bottom-left key works on both QWERTY and Croatian QWERTZ!)
+    if (ch == 'z' || ch == 'y') {
+        if (!keySourceHeld_) {
+            keySourceHeld_ = true;
+            engine_.pressSourcePad();
+        }
+        return true;
+    }
+
+    // Banks 1 / 2 / 3 and SPECIAL modifier (0)
     if (ch == '1') { engine_.pressButton("bank_1"); return true; }
     if (ch == '2') { engine_.pressButton("bank_2"); return true; }
     if (ch == '3') { engine_.pressButton("bank_3"); return true; }
-    if (ch == 'l') { engine_.pressLoopMark(); return true; }
+    if (ch == '0') {
+        if (!keySpecialHeld_) {
+            keySpecialHeld_ = true;
+            engine_.pressButton("special");
+        }
+        return true;
+    }
+
+    // Effect switches
     if (ch == 'x') { engine_.pressButton("effect_onoff"); return true; }
-    if (key == juce::KeyPress::spaceKey)  { engine_.pressButton("song_play"); return true; }
-    if (key == juce::KeyPress::escapeKey) { engine_.pressButton("exit"); return true; }
-    if (key == juce::KeyPress::upKey)     { engine_.nudgeEdit1(+0.05f); return true; }
-    if (key == juce::KeyPress::downKey)   { engine_.nudgeEdit1(-0.05f); return true; }
+    if (ch == 'v') { engine_.pressButton("effect_ab");    return true; }
+    if (ch == 'c') { engine_.pressButton("effect_sync");  return true; }
+    if (ch == 'n') { engine_.pressButton("pad_enable");   return true; }
+
+    // Pad & Song Function modes
+    if (ch == 'p') { engine_.pressButton("func_pad");  return true; }
+    if (ch == 'o') { engine_.pressButton("func_song"); return true; }
+
+    // Sampling controls
+    if (ch == 'i') { engine_.pressButton("record");      return true; }
+    if (ch == 'u') { engine_.pressButton("resample");    return true; }
+    if (ch == 'k') { engine_.pressButton("sample_play"); return true; }
+    if (ch == 'g') { engine_.pressButton("grade");       return true; }
+    if (ch == 'm') { engine_.pressButton("mono_stereo"); return true; }
+    if (ch == 'h') { engine_.pressButton("pad_assign");  return true; }
+
+    // Sequencer & Loop/Exit
+    if (ch == 'l') { engine_.pressLoopMark(); return true; }
+    if (ch == 't') { engine_.pressButton("tap_bpm");   return true; }
+    if (ch == 'j') { engine_.pressButton("auto_sync"); return true; }
+    if (ch == 'b') { engine_.pressButton("playlist");  return true; }
+    if (code == juce::KeyPress::spaceKey)  { engine_.pressButton("song_play"); return true; }
+    if (code == juce::KeyPress::returnKey) { engine_.pressButton("song_rec");  return true; }
+    if (code == juce::KeyPress::escapeKey) { engine_.pressButton("exit");      return true; }
     return false;
 }
 
@@ -547,6 +617,14 @@ bool HardwareFaceplate::keyStateChanged(bool /*isKeyDown*/) {
             keyPadHeld_[static_cast<size_t>(i)] = false;
             engine_.releasePad(i);
         }
+    }
+    if (keySourceHeld_ && !juce::KeyPress::isKeyCurrentlyDown('Z') && !juce::KeyPress::isKeyCurrentlyDown('Y')) {
+        keySourceHeld_ = false;
+        engine_.releaseSourcePad();
+    }
+    if (keySpecialHeld_ && !juce::KeyPress::isKeyCurrentlyDown('0')) {
+        keySpecialHeld_ = false;
+        engine_.releaseButton("special");
     }
     return false;
 }

@@ -94,8 +94,10 @@ private:
     float       dragStartVal_     = 0.0f;
     int         dragHoverPadIdx_  = -1;
 
-    // Keyboard held pad tracking (for GATE mode)
+    // Keyboard held key tracking (for GATE pads, SOURCE pad, and SPECIAL modifier)
     std::array<bool, 8> keyPadHeld_{};
+    bool keySourceHeld_  = false;
+    bool keySpecialHeld_ = false;
 };
 
 } // namespace k77

@@ -15,8 +15,9 @@ TopUtilityBar::TopUtilityBar(SamplerEngine& engine,
         b.setColour(juce::TextButton::textColourOffId, juce::Colour::fromRGB(224, 226, 230));
     };
 
-    for (auto* b : {&btnAudioMidi_, &btnImportWav_, &btnExportWav_, &btnLoadCard_, &btnSaveCard_, &btnDemo_}) {
+    for (auto* b : {&btnAudioMidi_, &btnImportWav_, &btnExportWav_, &btnLoadCard_, &btnSaveCard_, &btnDemo_, &btnKeys_}) {
         styleBtn(*b);
+        b->setWantsKeyboardFocus(false);
         addAndMakeVisible(*b);
     }
 
@@ -26,14 +27,17 @@ TopUtilityBar::TopUtilityBar(SamplerEngine& engine,
     btnLoadCard_.onClick  = std::move(onLoadCard);
     btnSaveCard_.onClick  = std::move(onSaveCard);
     btnDemo_.onClick      = [this] { engine_.resetFactoryDemo(); };
+    btnKeys_.onClick      = [this] { showKeysPopup(); };
 
     chk18Bit_.setToggleState(true, juce::dontSendNotification);
+    chk18Bit_.setWantsKeyboardFocus(false);
     chk18Bit_.setColour(juce::ToggleButton::textColourId, juce::Colour::fromRGB(238, 134, 42));
     chk18Bit_.setColour(juce::ToggleButton::tickColourId, juce::Colour::fromRGB(246, 130, 32));
     chk18Bit_.onClick = [this] { engine_.setVintageDac18Bit(chk18Bit_.getToggleState()); };
     addAndMakeVisible(chk18Bit_);
 
     chkExtRam_.setToggleState(false, juce::dontSendNotification);
+    chkExtRam_.setWantsKeyboardFocus(false);
     chkExtRam_.setColour(juce::ToggleButton::textColourId, juce::Colour::fromRGB(190, 194, 200));
     chkExtRam_.setColour(juce::ToggleButton::tickColourId, juce::Colour::fromRGB(246, 130, 32));
     chkExtRam_.onClick = [this] { engine_.setExtendedMemory(chkExtRam_.getToggleState()); };
@@ -47,6 +51,35 @@ TopUtilityBar::TopUtilityBar(SamplerEngine& engine,
     startTimerHz(15);
 }
 
+void TopUtilityBar::showKeysPopup() {
+    const juce::String helpText =
+        "PADS & BANKS\n"
+        "  Q / W / E / R       Pads 1, 3, 5, 7 (top row)\n"
+        "  A / S / D / F       Pads 2, 4, 6, 8 (bottom row)\n"
+        "  Z or Y              SOURCE pad (live external input)\n"
+        "  L                   LOOP / MARK\n"
+        "  1 / 2 / 3           BANK 1 / BANK 2 / BANK 3\n\n"
+        "EFFECTS & EDIT CONTROLS\n"
+        "  Up / Down           EDIT 1 wheel (Shift = fine step)\n"
+        "  Left / Right        EDIT 2 knob  (Shift = fine step)\n"
+        "  , / .  or PgDn/Up   EFFECT 11-position selector\n"
+        "  X / V / C / N       EFFECT ON-OFF / Bank A-B / SYNC / PAD ENABLE\n\n"
+        "FUNCTIONS, SAMPLING & SEQUENCER\n"
+        "  P / O               PAD FUNCTION / SONG FUNCTION\n"
+        "  - / + (or =)        Decrease / Increase value (or BPM)\n"
+        "  0 (hold)            SPECIAL modifier (e.g. 0+H = Major Scale)\n"
+        "  I / U / K           RECORD / RE-SAMPLE / SAMPLE PLAY-STOP\n"
+        "  G / M / H           GRADE / MONO-STEREO / PAD ASSIGN\n"
+        "  Space / Enter       SONG PLAY-STOP / SONG REC\n"
+        "  T / J / B / Esc     TAP BPM / AUTO SYNC / PLAYLIST / EXIT";
+
+    juce::AlertWindow::showMessageBoxAsync(
+        juce::MessageBoxIconType::InfoIcon,
+        "Kutija K-77 — Keyboard Shortcuts",
+        helpText,
+        "OK");
+}
+
 void TopUtilityBar::paint(juce::Graphics& g) {
     g.fillAll(juce::Colour::fromRGB(20, 21, 24));
     g.setColour(juce::Colour::fromRGB(48, 50, 56));
@@ -56,14 +89,15 @@ void TopUtilityBar::paint(juce::Graphics& g) {
 void TopUtilityBar::resized() {
     auto r = getLocalBounds().reduced(6, 4);
     const int gap = 5;
-    btnAudioMidi_.setBounds(r.removeFromLeft(90)); r.removeFromLeft(gap);
-    btnImportWav_.setBounds(r.removeFromLeft(82)); r.removeFromLeft(gap);
-    btnExportWav_.setBounds(r.removeFromLeft(82)); r.removeFromLeft(gap);
-    btnLoadCard_.setBounds(r.removeFromLeft(78));  r.removeFromLeft(gap);
-    btnSaveCard_.setBounds(r.removeFromLeft(78));  r.removeFromLeft(gap);
-    chk18Bit_.setBounds(r.removeFromLeft(66));     r.removeFromLeft(gap);
-    chkExtRam_.setBounds(r.removeFromLeft(78));    r.removeFromLeft(gap);
-    btnDemo_.setBounds(r.removeFromLeft(74));      r.removeFromLeft(8);
+    btnAudioMidi_.setBounds(r.removeFromLeft(88)); r.removeFromLeft(gap);
+    btnImportWav_.setBounds(r.removeFromLeft(80)); r.removeFromLeft(gap);
+    btnExportWav_.setBounds(r.removeFromLeft(80)); r.removeFromLeft(gap);
+    btnLoadCard_.setBounds(r.removeFromLeft(74));  r.removeFromLeft(gap);
+    btnSaveCard_.setBounds(r.removeFromLeft(74));  r.removeFromLeft(gap);
+    chk18Bit_.setBounds(r.removeFromLeft(64));     r.removeFromLeft(gap);
+    chkExtRam_.setBounds(r.removeFromLeft(74));    r.removeFromLeft(gap);
+    btnDemo_.setBounds(r.removeFromLeft(70));      r.removeFromLeft(gap);
+    btnKeys_.setBounds(r.removeFromLeft(50));      r.removeFromLeft(8);
     statusLabel_.setBounds(r);
 }
 
