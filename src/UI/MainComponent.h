@@ -1,9 +1,14 @@
 #pragma once
+#include "../Audio/AudioPreviewPlayer.h"
+#include "../Audio/SystemAudioLoopback.h"
 #include "../Engine/SamplerEngine.h"
+#include "AudioImportDialog.h"
 #include "HardwareFaceplate.h"
 #include "TopUtilityBar.h"
 #include <juce_audio_utils/juce_audio_utils.h>
+#include <atomic>
 #include <memory>
+#include <vector>
 
 namespace k77 {
 
@@ -34,18 +39,27 @@ private:
     void saveAudioSettings() const;
 
     void openAudioMidiDialog();
-    void openImportWavDialog();
+    void openImportAudioDialog();
     void openExportWavDialog();
     void openLoadCardDialog();
     void openSaveCardDialog();
+    bool togglePcAudio(bool enable);
 
-    SamplerEngine engine_;
-    juce::AudioDeviceManager deviceManager_;
+    SamplerEngine             engine_;
+    SystemAudioLoopback       pcAudioLoopback_;
+    AudioPreviewPlayer        previewPlayer_;
+    juce::AudioDeviceManager  deviceManager_;
     juce::MidiMessageCollector midiCollector_;
+
+    std::atomic<bool>   pcAudioEnabled_{false};
+    std::atomic<double> currentSampleRate_{44100.0};
+    std::vector<float>  pcAudioL_;
+    std::vector<float>  pcAudioR_;
 
     std::unique_ptr<TopUtilityBar>     utilityBar_;
     std::unique_ptr<HardwareFaceplate> faceplate_;
     std::unique_ptr<juce::FileChooser> fileChooser_;
+    juce::Component::SafePointer<juce::DialogWindow> importDialog_;
 };
 
 } // namespace k77

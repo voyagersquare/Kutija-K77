@@ -44,6 +44,13 @@ set(ENGINE_SOURCES
     src/Engine/SamplerEngine.cpp
 )
 
+set(AUDIO_SOURCES
+    src/Audio/SystemAudioLoopback.h
+    src/Audio/SystemAudioLoopback.cpp
+    src/Audio/AudioPreviewPlayer.h
+    src/Audio/AudioPreviewPlayer.cpp
+)
+
 set(UI_SOURCES
     src/UI/SevenSegDisplay.h
     src/UI/SevenSegDisplay.cpp
@@ -51,6 +58,8 @@ set(UI_SOURCES
     src/UI/HardwareFaceplate.cpp
     src/UI/TopUtilityBar.h
     src/UI/TopUtilityBar.cpp
+    src/UI/AudioImportDialog.h
+    src/UI/AudioImportDialog.cpp
     src/UI/MainComponent.h
     src/UI/MainComponent.cpp
 )
@@ -69,12 +78,13 @@ endif()
 juce_add_gui_app(KutijaK77
     PRODUCT_NAME "Kutija K-77"
     COMPANY_NAME "VoyagerSquare"
-    VERSION      1.2.0
+    VERSION      1.3.0
 )
 
 target_sources(KutijaK77 PRIVATE
     src/Main.cpp
     ${ENGINE_SOURCES}
+    ${AUDIO_SOURCES}
     ${UI_SOURCES}
 )
 
@@ -87,11 +97,15 @@ target_compile_definitions(KutijaK77 PRIVATE
     JUCE_WEB_BROWSER=0
     JUCE_USE_CURL=0
     JUCE_APPLICATION_NAME_STRING="Kutija K-77"
-    JUCE_APPLICATION_VERSION_STRING="1.2.0"
+    JUCE_APPLICATION_VERSION_STRING="1.3.0"
     JUCE_ASIO=$<IF:$<BOOL:${WIN32}>,1,0>
     JUCE_WASAPI=1
     JUCE_DIRECTSOUND=1
     JUCE_ALSA=1
+    JUCE_USE_FLAC=1
+    JUCE_USE_OGGVORBIS=1
+    JUCE_USE_MP3AUDIOFORMAT=1
+    JUCE_USE_WINDOWS_MEDIA_FORMAT=$<IF:$<BOOL:${WIN32}>,1,0>
 )
 
 target_link_libraries(KutijaK77 PRIVATE
@@ -104,6 +118,9 @@ target_link_libraries(KutijaK77 PRIVATE
     juce::juce_dsp
     juce::juce_recommended_config_flags
 )
+if(WIN32)
+    target_link_libraries(KutijaK77 PRIVATE ole32)
+endif()
 
 # Headless DSP / Engine / Sequencer / SmartMedia Verification Suite
 juce_add_console_app(KutijaK77_Tests
@@ -113,6 +130,7 @@ juce_add_console_app(KutijaK77_Tests
 target_sources(KutijaK77_Tests PRIVATE
     tests/EngineTests.cpp
     ${ENGINE_SOURCES}
+    ${AUDIO_SOURCES}
 )
 
 target_include_directories(KutijaK77_Tests PRIVATE src)
@@ -120,6 +138,10 @@ target_include_directories(KutijaK77_Tests PRIVATE src)
 target_compile_definitions(KutijaK77_Tests PRIVATE
     JUCE_WEB_BROWSER=0
     JUCE_USE_CURL=0
+    JUCE_USE_FLAC=1
+    JUCE_USE_OGGVORBIS=1
+    JUCE_USE_MP3AUDIOFORMAT=1
+    JUCE_USE_WINDOWS_MEDIA_FORMAT=$<IF:$<BOOL:${WIN32}>,1,0>
 )
 
 target_link_libraries(KutijaK77_Tests PRIVATE
@@ -130,3 +152,6 @@ target_link_libraries(KutijaK77_Tests PRIVATE
     juce::juce_events
     juce::juce_core
 )
+if(WIN32)
+    target_link_libraries(KutijaK77_Tests PRIVATE ole32)
+endif()

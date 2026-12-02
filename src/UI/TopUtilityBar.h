@@ -9,10 +9,11 @@ class TopUtilityBar : public juce::Component, private juce::Timer {
 public:
     TopUtilityBar(SamplerEngine& engine,
                   std::function<void()> onOpenAudioMidiSettings,
-                  std::function<void()> onImportWav,
+                  std::function<void()> onImportAudio,
                   std::function<void()> onExportWav,
                   std::function<void()> onLoadCard,
-                  std::function<void()> onSaveCard);
+                  std::function<void()> onSaveCard,
+                  std::function<bool(bool)> onTogglePcAudio);
 
     void paint(juce::Graphics& g) override;
     void resized() override;
@@ -22,16 +23,19 @@ private:
     void showKeysPopup();
 
     SamplerEngine& engine_;
-    juce::TextButton btnAudioMidi_{"Audio / MIDI"};
-    juce::TextButton btnImportWav_{"Import WAV"};
-    juce::TextButton btnExportWav_{"Export WAV"};
-    juce::TextButton btnLoadCard_{"Load Card"};
-    juce::TextButton btnSaveCard_{"Save Card"};
+    std::function<bool(bool)> onTogglePcAudio_;
+
+    juce::TextButton   btnAudioMidi_{"Audio / MIDI"};
+    juce::TextButton   btnImportAudio_{"Import Audio"};
+    juce::TextButton   btnExportWav_{"Export WAV"};
+    juce::TextButton   btnLoadCard_{"Load Card"};
+    juce::TextButton   btnSaveCard_{"Save Card"};
+    juce::TextButton   btnPcAudio_{"PC Audio"};
     juce::ToggleButton chk18Bit_{"18-bit"};
     juce::ToggleButton chkExtRam_{"Ext RAM"};
-    juce::TextButton btnDemo_{"Demo Kit"};
-    juce::TextButton btnKeys_{"Keys"};
-    juce::Label      statusLabel_;
+    juce::TextButton   btnClear_{"Clear All"};
+    juce::TextButton   btnKeys_{"Keys"};
+    juce::Label        statusLabel_;
 };
 
 } // namespace k77

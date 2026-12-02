@@ -49,12 +49,12 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         shell: pwsh
         run: |
-          $tag = if ("${{ github.ref }}".StartsWith("refs/tags/")) { "${{ github.ref_name }}" } else { "v1.2.0" }
+          $tag = if ("${{ github.ref }}".StartsWith("refs/tags/")) { "${{ github.ref_name }}" } else { "v1.3.0" }
           gh release view $tag 2>$null
           if ($LASTEXITCODE -eq 0) {
             gh release upload $tag dist/KutijaK77.exe dist/KutijaK77-Windows-x64.zip --clobber
           } else {
             gh release create $tag dist/KutijaK77.exe dist/KutijaK77-Windows-x64.zip `
-              --title "Kutija K-77 $tag (Windows Standalone + ASIO + Full Shortcuts)" `
-              --notes "Samostalni Windows x64 program **Kutija K-77 $tag** s punom ASIO podrškom, potpunim tipkovničkim prečacima (uključujući **↑/↓** za EDIT 1, **←/→** za EDIT 2, sve Sampling, Pad/Song Function, Effect i Sequencer kontrole) te ugrađenim **Keys** pregledom prečaca u gornjoj traci."
+              --title "Kutija K-77 $tag (Empty Startup + PC Audio Rec + Import Audio Preview + Pad LEDs)" `
+              --notes "Samostalni Windows x64 program **Kutija K-77 $tag**: pokreće se potpuno prazan bez demo kit-a, podržava **PC Audio** snimanje unutarnjeg zvuka računala (Windows WASAPI Loopback), **Import Audio** preglednik mapa s preslušavanjem samplova i prikazom valnog oblika, male **zelene LED lampice iznad svakog PAD-a** kada je odabran, punu **ASIO** podršku i sve tipkovničke prečace."
           }

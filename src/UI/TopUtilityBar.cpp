@@ -4,30 +4,49 @@ namespace k77 {
 
 TopUtilityBar::TopUtilityBar(SamplerEngine& engine,
                              std::function<void()> onOpenAudioMidiSettings,
-                             std::function<void()> onImportWav,
+                             std::function<void()> onImportAudio,
                              std::function<void()> onExportWav,
                              std::function<void()> onLoadCard,
-                             std::function<void()> onSaveCard)
-    : engine_(engine) {
+                             std::function<void()> onSaveCard,
+                             std::function<bool(bool)> onTogglePcAudio)
+    : engine_(engine),
+      onTogglePcAudio_(std::move(onTogglePcAudio)) {
     auto styleBtn = [](juce::TextButton& b) {
         b.setColour(juce::TextButton::buttonColourId, juce::Colour::fromRGB(36, 38, 42));
-        b.setColour(juce::TextButton::buttonOnColourId, juce::Colour::fromRGB(240, 124, 30));
+        b.setColour(juce::TextButton::buttonOnColourId, juce::Colour::fromRGB(235, 92, 24));
         b.setColour(juce::TextButton::textColourOffId, juce::Colour::fromRGB(224, 226, 230));
+        b.setColour(juce::TextButton::textColourOnId, juce::Colours::white);
     };
 
-    for (auto* b : {&btnAudioMidi_, &btnImportWav_, &btnExportWav_, &btnLoadCard_, &btnSaveCard_, &btnDemo_, &btnKeys_}) {
+    for (auto* b : {&btnAudioMidi_, &btnImportAudio_, &btnExportWav_,
+                    &btnLoadCard_, &btnSaveCard_, &btnPcAudio_, &btnClear_, &btnKeys_}) {
         styleBtn(*b);
         b->setWantsKeyboardFocus(false);
         addAndMakeVisible(*b);
     }
 
-    btnAudioMidi_.onClick = std::move(onOpenAudioMidiSettings);
-    btnImportWav_.onClick = std::move(onImportWav);
-    btnExportWav_.onClick = std::move(onExportWav);
-    btnLoadCard_.onClick  = std::move(onLoadCard);
-    btnSaveCard_.onClick  = std::move(onSaveCard);
-    btnDemo_.onClick      = [this] { engine_.resetFactoryDemo(); };
-    btnKeys_.onClick      = [this] { showKeysPopup(); };
+    btnAudioMidi_.onClick   = std::move(onOpenAudioMidiSettings);
+    btnImportAudio_.onClick = std::move(onImportAudio);
+    btnExportWav_.onClick   = std::move(onExportWav);
+    btnLoadCard_.onClick    = std::move(onLoadCard);
+    btnSaveCard_.onClick    = std::move(onSaveCard);
+    btnClear_.onClick       = [this] { engine_.resetEmpty(); };
+    btnKeys_.onClick        = [this] { showKeysPopup(); };
+
+    btnPcAudio_.setClickingTogglesState(true);
+    btnPcAudio_.setColour(juce::TextButton::buttonOnColourId, juce::Colour::fromRGB(214, 46, 36));
+    btnPcAudio_.setTooltip("Capture internal computer audio (YouTube, Spotify, browser, etc.) via Windows WASAPI Loopback, then press RECORD (I) to sample it");
+    btnPcAudio_.onClick = [this] {
+        const bool wantOn = btnPcAudio_.getToggleState();
+        if (onTogglePcAudio_) {
+            const bool actualOn = onTogglePcAudio_(wantOn);
+            btnPcAudio_.setToggleState(actualOn, juce::dontSendNotification);
+            btnPcAudio_.setButtonText(actualOn ? "PC Audio ON" : "PC Audio");
+        }
+    };
+
+    btnImportAudio_.setTooltip("Browse folders and preview audio files (WAV/AIFF/FLAC/MP3/OGG) before importing to a pad");
+    btnClear_.setTooltip("Clear all samples, pads, and songs back to an empty sampler");
 
     chk18Bit_.setToggleState(true, juce::dontSendNotification);
     chk18Bit_.setWantsKeyboardFocus(false);
@@ -56,7 +75,7 @@ void TopUtilityBar::showKeysPopup() {
         "PADS & BANKS\n"
         "  Q / W / E / R       Pads 1, 3, 5, 7 (top row)\n"
         "  A / S / D / F       Pads 2, 4, 6, 8 (bottom row)\n"
-        "  Z or Y              SOURCE pad (live external input)\n"
+        "  Z or Y              SOURCE pad (live external / PC audio input)\n"
         "  L                   LOOP / MARK\n"
         "  1 / 2 / 3           BANK 1 / BANK 2 / BANK 3\n\n"
         "EFFECTS & EDIT CONTROLS\n"
@@ -71,7 +90,10 @@ void TopUtilityBar::showKeysPopup() {
         "  I / U / K           RECORD / RE-SAMPLE / SAMPLE PLAY-STOP\n"
         "  G / M / H           GRADE / MONO-STEREO / PAD ASSIGN\n"
         "  Space / Enter       SONG PLAY-STOP / SONG REC\n"
-        "  T / J / B / Esc     TAP BPM / AUTO SYNC / PLAYLIST / EXIT";
+        "  T / J / B / Esc     TAP BPM / AUTO SYNC / PLAYLIST / EXIT\n\n"
+        "TOP BAR UTILITIES\n"
+        "  Import Audio        Browse & audition samples live before loading\n"
+        "  PC Audio            Record computer audio (YouTube/Spotify/etc.) + press RECORD (I)";
 
     juce::AlertWindow::showMessageBoxAsync(
         juce::MessageBoxIconType::InfoIcon,
@@ -88,16 +110,17 @@ void TopUtilityBar::paint(juce::Graphics& g) {
 
 void TopUtilityBar::resized() {
     auto r = getLocalBounds().reduced(6, 4);
-    const int gap = 5;
-    btnAudioMidi_.setBounds(r.removeFromLeft(88)); r.removeFromLeft(gap);
-    btnImportWav_.setBounds(r.removeFromLeft(80)); r.removeFromLeft(gap);
-    btnExportWav_.setBounds(r.removeFromLeft(80)); r.removeFromLeft(gap);
-    btnLoadCard_.setBounds(r.removeFromLeft(74));  r.removeFromLeft(gap);
-    btnSaveCard_.setBounds(r.removeFromLeft(74));  r.removeFromLeft(gap);
-    chk18Bit_.setBounds(r.removeFromLeft(64));     r.removeFromLeft(gap);
-    chkExtRam_.setBounds(r.removeFromLeft(74));    r.removeFromLeft(gap);
-    btnDemo_.setBounds(r.removeFromLeft(70));      r.removeFromLeft(gap);
-    btnKeys_.setBounds(r.removeFromLeft(50));      r.removeFromLeft(8);
+    const int gap = 4;
+    btnAudioMidi_.setBounds(r.removeFromLeft(84));   r.removeFromLeft(gap);
+    btnImportAudio_.setBounds(r.removeFromLeft(88)); r.removeFromLeft(gap);
+    btnExportWav_.setBounds(r.removeFromLeft(78));   r.removeFromLeft(gap);
+    btnLoadCard_.setBounds(r.removeFromLeft(70));    r.removeFromLeft(gap);
+    btnSaveCard_.setBounds(r.removeFromLeft(70));    r.removeFromLeft(gap);
+    btnPcAudio_.setBounds(r.removeFromLeft(86));     r.removeFromLeft(gap);
+    chk18Bit_.setBounds(r.removeFromLeft(60));       r.removeFromLeft(gap);
+    chkExtRam_.setBounds(r.removeFromLeft(72));      r.removeFromLeft(gap);
+    btnClear_.setBounds(r.removeFromLeft(66));       r.removeFromLeft(gap);
+    btnKeys_.setBounds(r.removeFromLeft(46));        r.removeFromLeft(8);
     statusLabel_.setBounds(r);
 }
 

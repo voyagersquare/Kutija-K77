@@ -24,7 +24,7 @@ SamplerEngine::SamplerEngine() {
             releasePadInternal(padIndex, true);
     });
 
-    // Try loading Internal Backup automatically on power-up (just like the real ST-224!)
+    // Try loading Internal Backup automatically on power-up (if user previously saved one)
     auto internalFile = SmartMediaStore::getInternalBackupFile();
     float e1 = 0.5f, e2 = 0.5f;
     if (internalFile.existsAsFile() &&
@@ -35,8 +35,40 @@ SamplerEngine::SamplerEngine() {
         effects_.setSyncEnabled(effectSync_);
         updateEffectSelection();
     } else {
-        resetFactoryDemo();
+        resetEmpty();
     }
+}
+
+void SamplerEngine::resetEmpty() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    stopAllVoices();
+    sequencer_.stop();
+    memory_.clearAll();
+    for (int s = 0; s < kNumSongs; ++s) {
+        sequencer_.clearSong(s);
+    }
+    for (int i = 0; i < kTotalPads; ++i) {
+        pads_[static_cast<size_t>(i)] = PadParams{};
+    }
+    currentBank_ = 0;
+    selectedPad_ = 0;
+    mode_ = OperatingMode::Normal;
+    recArmed_ = false;
+    recActive_ = false;
+    recIsResample_ = false;
+    sourceActive_ = false;
+    effectDial_ = 0;
+    effectBankB_ = false;
+    effectOn_ = false;
+    effects_.setEdit1(0.5f);
+    effects_.setEdit2(0.5f);
+    updateEffectSelection();
+    setTransientDisplay("H77-00", "Kutija K-77 Ready - Empty (Use Import Audio or PC Audio / Record)", 3.0);
+}
+
+void SamplerEngine::showNotice(const std::string& code6, const std::string& hint, double seconds) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    setTransientDisplay(code6, hint, seconds);
 }
 
 void SamplerEngine::resetFactoryDemo() {
@@ -955,26 +987,39 @@ void SamplerEngine::handleMidiMessage(const juce::MidiMessage& msg) {
 }
 
 bool SamplerEngine::importWavToPad(const juce::File& file, int padInCurrentBank0to7) {
+    int globalIdx = 0;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        padInCurrentBank0to7 = std::clamp(padInCurrentBank0to7, 0, kPadsPerBank - 1);
+        globalIdx = currentBank_ * kPadsPerBank + padInCurrentBank0to7;
+    }
+    return importAudioToGlobalPad(file, globalIdx);
+}
+
+bool SamplerEngine::importAudioToGlobalPad(const juce::File& file, int globalPadIdx) {
     std::lock_guard<std::mutex> lock(mutex_);
-    padInCurrentBank0to7 = std::clamp(padInCurrentBank0to7, 0, kPadsPerBank - 1);
-    const int globalIdx = currentBank_ * kPadsPerBank + padInCurrentBank0to7;
+    globalPadIdx = std::clamp(globalPadIdx, 0, kTotalPads - 1);
+    const int bankIdx = globalPadIdx / kPadsPerBank;
+    const int padInBank = globalPadIdx % kPadsPerBank;
+
     const int slotIdx = memory_.importAudioFile(file, -1, samplingGrade_, stereoSampling_,
                                                 vintageDac18Bit_, extendedMemory_);
     if (slotIdx < 0) {
-        setTransientDisplay("FULL  ", "Cannot import WAV: RAM full (enable Extended RAM in bar if needed)", 2.5);
+        setTransientDisplay("FULL  ", "Cannot import audio: RAM full (enable Ext RAM in top bar if needed)", 2.5);
         return false;
     }
     auto s = memory_.getSlot(slotIdx);
-    auto& p = pads_[static_cast<size_t>(globalIdx)];
+    auto& p = pads_[static_cast<size_t>(globalPadIdx)];
     p.sampleIndex   = slotIdx;
     p.startSample   = 0;
     p.offsetSamples = 0;
     p.endSample     = s ? s->numFrames() : 0;
     p.estimatedBpm  = memory_.estimateLoopBpm(slotIdx, 0, p.endSample);
-    selectedPad_    = globalIdx;
+    currentBank_    = bankIdx;
+    selectedPad_    = globalPadIdx;
     setTransientDisplay("Lod-" + fmtInt(slotIdx + 1, 2),
                         "Imported '" + file.getFileName().toStdString() + "' -> Bank " +
-                        std::to_string(currentBank_ + 1) + " Pad " + std::to_string(padInCurrentBank0to7 + 1), 2.2);
+                        std::to_string(bankIdx + 1) + " Pad " + std::to_string(padInBank + 1), 2.2);
     return true;
 }
 

@@ -16,13 +16,17 @@ void MainComponent::saveAudioSettings() const {
 }
 
 MainComponent::MainComponent() {
+    pcAudioL_.assign(4096, 0.0f);
+    pcAudioR_.assign(4096, 0.0f);
+
     utilityBar_ = std::make_unique<TopUtilityBar>(
         engine_,
         [this] { openAudioMidiDialog(); },
-        [this] { openImportWavDialog(); },
+        [this] { openImportAudioDialog(); },
         [this] { openExportWavDialog(); },
         [this] { openLoadCardDialog(); },
-        [this] { openSaveCardDialog(); }
+        [this] { openSaveCardDialog(); },
+        [this](bool enable) { return togglePcAudio(enable); }
     );
     faceplate_ = std::make_unique<HardwareFaceplate>(engine_);
 
@@ -55,6 +59,13 @@ MainComponent::MainComponent() {
 }
 
 MainComponent::~MainComponent() {
+    if (importDialog_ != nullptr) {
+        importDialog_->exitModalState(0);
+        delete importDialog_.getComponent();
+    }
+    previewPlayer_.stop();
+    pcAudioEnabled_.store(false, std::memory_order_release);
+    pcAudioLoopback_.stop();
     saveAudioSettings();
     deviceManager_.removeChangeListener(this);
     deviceManager_.removeMidiInputDeviceCallback({}, this);
@@ -81,6 +92,12 @@ void MainComponent::resized() {
 void MainComponent::audioDeviceAboutToStart(juce::AudioIODevice* device) {
     const double sr = device ? device->getCurrentSampleRate() : 44100.0;
     const int bs    = device ? device->getCurrentBufferSizeSamples() : 512;
+    currentSampleRate_.store(sr, std::memory_order_release);
+    const size_t cap = static_cast<size_t>(std::max(4096, bs * 2));
+    if (pcAudioL_.size() < cap) {
+        pcAudioL_.assign(cap, 0.0f);
+        pcAudioR_.assign(cap, 0.0f);
+    }
     midiCollector_.reset(sr);
     engine_.prepare(sr, bs);
 }
@@ -107,9 +124,52 @@ void MainComponent::audioDeviceIOCallbackWithContext(const float* const* inputCh
         }
     }
 
-    engine_.processAudio(inputChannelData, numInputChannels,
+    const double sr = currentSampleRate_.load(std::memory_order_acquire);
+
+    // If PC Audio Loopback is active, feed internal computer audio into sampler's external input
+    const float* const* effectiveIn = inputChannelData;
+    int effectiveInCh = numInputChannels;
+    const float* pcPtrs[2] = {nullptr, nullptr};
+
+    if (pcAudioEnabled_.load(std::memory_order_acquire) &&
+        static_cast<size_t>(numSamples) <= pcAudioL_.size()) {
+        pcAudioLoopback_.readStereo(pcAudioL_.data(), pcAudioR_.data(), numSamples, sr);
+        pcPtrs[0] = pcAudioL_.data();
+        pcPtrs[1] = pcAudioR_.data();
+        effectiveIn = pcPtrs;
+        effectiveInCh = 2;
+    }
+
+    engine_.processAudio(effectiveIn, effectiveInCh,
                          outputChannelData, std::min(2, numOutputChannels),
                          numSamples, incomingMidi);
+
+    // Mix live sample audition preview (Import Audio browser) into main stereo output
+    if (numOutputChannels >= 1 && outputChannelData) {
+        float* outL = outputChannelData[0];
+        float* outR = (numOutputChannels >= 2) ? outputChannelData[1] : nullptr;
+        previewPlayer_.mixIntoOutput(outL, outR, numSamples, sr);
+    }
+}
+
+bool MainComponent::togglePcAudio(bool enable) {
+    if (enable) {
+        if (pcAudioLoopback_.start()) {
+            pcAudioEnabled_.store(true, std::memory_order_release);
+            engine_.showNotice("PC-in ", "PC Audio Loopback ON — Play PC audio & press RECORD (I) to sample", 3.2);
+            return true;
+        }
+        pcAudioEnabled_.store(false, std::memory_order_release);
+        engine_.showNotice("no-PC ", pcAudioLoopback_.getLastError().empty()
+                                         ? "PC Audio Loopback unavailable"
+                                         : pcAudioLoopback_.getLastError(), 3.0);
+        return false;
+    }
+
+    pcAudioEnabled_.store(false, std::memory_order_release);
+    pcAudioLoopback_.stop();
+    engine_.showNotice("Lin-in", "Audio Input: External Mic / Line / ASIO", 2.2);
+    return false;
 }
 
 void MainComponent::openAudioMidiDialog() {
@@ -135,20 +195,36 @@ void MainComponent::openAudioMidiDialog() {
     opts.launchAsync();
 }
 
-void MainComponent::openImportWavDialog() {
-    fileChooser_ = std::make_unique<juce::FileChooser>(
-        "Import Audio Sample to Selected Pad",
-        juce::File::getSpecialLocation(juce::File::userMusicDirectory),
-        "*.wav;*.aif;*.aiff;*.flac");
+void MainComponent::openImportAudioDialog() {
+    if (importDialog_ != nullptr) {
+        importDialog_->toFront(true);
+        return;
+    }
 
-    fileChooser_->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
-        [this](const juce::FileChooser& fc) {
-            const auto file = fc.getResult();
-            if (file.existsAsFile()) {
-                const auto snap = engine_.getSnapshot();
-                engine_.importWavToPad(file, snap.selectedPad % 8);
-            }
-        });
+    const auto snap = engine_.getSnapshot();
+
+    auto closeFn = [safe = juce::Component::SafePointer<MainComponent>(this)] {
+        if (safe == nullptr) return;
+        safe->previewPlayer_.stop();
+        if (safe->importDialog_ != nullptr) {
+            safe->importDialog_->closeButtonPressed();
+        }
+        if (safe->faceplate_) {
+            safe->faceplate_->grabKeyboardFocus();
+        }
+    };
+
+    auto content = std::make_unique<AudioImportComponent>(
+        engine_, previewPlayer_, snap.selectedPad, std::move(closeFn));
+
+    juce::DialogWindow::LaunchOptions opts;
+    opts.content.setOwned(content.release());
+    opts.dialogTitle = "Kutija K-77 — Import Audio (Click file to preview)";
+    opts.dialogBackgroundColour = juce::Colour::fromRGB(22, 24, 28);
+    opts.escapeKeyTriggersCloseButton = true;
+    opts.useNativeTitleBar = true;
+    opts.resizable = true;
+    importDialog_ = opts.launchAsync();
 }
 
 void MainComponent::openExportWavDialog() {

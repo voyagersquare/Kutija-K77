@@ -42,8 +42,9 @@ public:
     // Direct MIDI input (from Windows MIDI In or tests)
     void handleMidiMessage(const juce::MidiMessage& msg);
 
-    // Windows utility actions (WAV drag-and-drop, Virtual SmartMedia, toggles)
+    // Windows utility actions (Import Audio, drag-and-drop, Virtual SmartMedia, toggles)
     bool importWavToPad(const juce::File& file, int padInCurrentBank0to7);
+    bool importAudioToGlobalPad(const juce::File& file, int globalPadIdx);
     bool exportSelectedPadToWav(const juce::File& outFile) const;
     bool saveSmartMediaCard(const juce::File& cardFile);
     bool loadSmartMediaCard(const juce::File& cardFile);
@@ -52,7 +53,9 @@ public:
 
     void setVintageDac18Bit(bool on) { vintageDac18Bit_ = on; }
     void setExtendedMemory(bool on)  { extendedMemory_ = on; }
+    void resetEmpty();
     void resetFactoryDemo();
+    void showNotice(const std::string& code6, const std::string& hint, double seconds = 2.0);
 
     // UI snapshot for 60Hz hardware faceplate & 7-segment display repaint
     HardwareUiSnapshot getSnapshot() const;

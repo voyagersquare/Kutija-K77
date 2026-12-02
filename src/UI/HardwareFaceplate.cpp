@@ -311,29 +311,67 @@ void HardwareFaceplate::paint(juce::Graphics& g) {
         drawLedGlow(g, pt, ledR, led.color, isLedLit(led.id));
     }
 
-    // 6. Active / Pressed / Drag-Hover Visual Highlights on Pads & Buttons
+    // 6. Per-Pad Small Green Hardware LEDs (above each PAD) & Active / Pressed / Drag-Hover Highlights
+    const float padLedR = fp.getWidth() * 0.0040f;
     for (int i = 0; i < static_cast<int>(pads_.size()); ++i) {
         const auto& p = pads_[static_cast<size_t>(i)];
         bool playing = false;
         bool selected = false;
+        bool hasTopGreenLed = false;
+        bool topGreenLedLit = false;
+
         if (p.id.rfind("pad_", 0) == 0) {
             const int padNum0 = std::stoi(p.id.substr(4)) - 1;
-            playing  = snap_.leds.padActive[padNum0];
-            selected = ((snap_.selectedPad % 8) == padNum0);
+            playing        = snap_.leds.padActive[padNum0];
+            selected       = ((snap_.selectedPad % 8) == padNum0);
+            hasTopGreenLed = true;
+            topGreenLedLit = selected;
         } else if (p.id == "source") {
-            playing = snap_.leds.sourceActive;
+            playing        = snap_.leds.sourceActive;
+            hasTopGreenLed = true;
+            topGreenLedLit = playing;
         } else if (p.id == "loop_mark") {
             playing = snap_.leds.loopMark;
         }
         const bool pressed = (activePadIdx_ == i);
         const bool dropHover = (dragHoverPadIdx_ == i);
 
+        const float px = fp.getX() + p.cx * fp.getWidth();
+        const float py = fp.getY() + p.cy * fp.getHeight();
+        const float pw = p.w * fp.getWidth();
+        const float ph = p.h * fp.getHeight();
+
+        // Small green hardware LED centered directly above the pad (follows pad angle)
+        if (hasTopGreenLed) {
+            const float upDist = ph * 0.5f + fp.getHeight() * 0.0155f;
+            const float rotRad = -p.angleDeg * kDegToRad;
+            // Local (0, -upDist) rotated by rotRad around (px, py)
+            const juce::Point<float> ledPt(
+                px + upDist * std::sin(rotRad),
+                py - upDist * std::cos(rotRad)
+            );
+
+            // Recessed dark metal/ABS LED bezel ring
+            const float bezelR = padLedR * 1.45f;
+            g.setColour(juce::Colour::fromRGB(10, 11, 13));
+            g.fillEllipse(ledPt.x - bezelR, ledPt.y - bezelR, bezelR * 2.0f, bezelR * 2.0f);
+            g.setColour(juce::Colour::fromRGBA(255, 255, 255, 28));
+            g.drawEllipse(ledPt.x - bezelR, ledPt.y - bezelR, bezelR * 2.0f, bezelR * 2.0f, 0.8f);
+
+            // Unlit dark-green translucent LED dome
+            g.setColour(juce::Colour::fromRGB(16, 44, 20));
+            g.fillEllipse(ledPt.x - padLedR, ledPt.y - padLedR, padLedR * 2.0f, padLedR * 2.0f);
+            g.setColour(juce::Colour::fromRGBA(140, 210, 150, 65));
+            g.fillEllipse(ledPt.x - padLedR * 0.45f, ledPt.y - padLedR * 0.55f, padLedR * 0.55f, padLedR * 0.45f);
+
+            // Bright green glow when this PAD is selected
+            if (topGreenLedLit) {
+                drawLedGlow(g, ledPt, padLedR, "green", true);
+            }
+        }
+
         if (playing || pressed || dropHover || selected) {
             juce::Graphics::ScopedSaveState ss(g);
-            const float px = fp.getX() + p.cx * fp.getWidth();
-            const float py = fp.getY() + p.cy * fp.getHeight();
-            const float pw = p.w * fp.getWidth();
-            const float ph = p.h * fp.getHeight();
             g.addTransform(juce::AffineTransform::rotation(-p.angleDeg * kDegToRad, px, py));
             juce::Rectangle<float> r(px - pw * 0.5f, py - ph * 0.5f, pw, ph);
 
@@ -348,8 +386,8 @@ void HardwareFaceplate::paint(juce::Graphics& g) {
                 g.setColour(juce::Colour::fromRGBA(255, 130, 48, 190));
                 g.drawRoundedRectangle(r.reduced(1.0f), 8.0f, 1.8f);
             } else if (selected) {
-                g.setColour(juce::Colour::fromRGBA(255, 145, 50, 75));
-                g.drawRoundedRectangle(r.reduced(1.0f), 8.0f, 1.2f);
+                g.setColour(juce::Colour::fromRGBA(70, 235, 95, 70));
+                g.drawRoundedRectangle(r.reduced(1.0f), 8.0f, 1.1f);
             }
         }
     }
@@ -632,7 +670,9 @@ bool HardwareFaceplate::keyStateChanged(bool /*isKeyDown*/) {
 bool HardwareFaceplate::isInterestedInFileDrag(const juce::StringArray& files) {
     for (const auto& f : files) {
         const auto ext = juce::File(f).getFileExtension().toLowerCase();
-        if (ext == ".wav" || ext == ".aif" || ext == ".aiff" || ext == ".flac" || ext == ".k77card")
+        if (ext == ".wav" || ext == ".aif" || ext == ".aiff" || ext == ".flac" ||
+            ext == ".mp3" || ext == ".ogg" || ext == ".m4a" || ext == ".wma" ||
+            ext == ".k77card")
             return true;
     }
     return false;

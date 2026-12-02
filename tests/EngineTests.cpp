@@ -1,4 +1,5 @@
 #include "Engine/SamplerEngine.h"
+#include "Audio/AudioPreviewPlayer.h"
 #include <juce_events/juce_events.h>
 #include <cmath>
 #include <iostream>
@@ -57,6 +58,20 @@ int main() {
     juce::ScopedJuceInitialiser_GUI juceInit;
 
     SamplerEngine eng;
+    // 0. Verify program launches completely empty (no factory demo kit preloaded)
+    {
+        bool anySlotOccupied = false;
+        for (int i = 0; i < kMaxSampleSlots; ++i) {
+            if (eng.getMemory().getSlot(i)->occupied) anySlotOccupied = true;
+        }
+        bool anyPadAssigned = false;
+        for (int p = 0; p < kTotalPads; ++p) {
+            if (eng.getPadParams(p).sampleIndex >= 0) anyPadAssigned = true;
+        }
+        check(!anySlotOccupied && !anyPadAssigned && eng.getSequencer().getTotalEventCount() == 0,
+              "Engine starts completely empty with no demo kit");
+    }
+
     eng.resetFactoryDemo();
     eng.prepare(44100.0, 256);
 
@@ -203,6 +218,16 @@ int main() {
         const bool expOk = eng.exportSelectedPadToWav(wavFile);
         const bool impOk = eng.importWavToPad(wavFile, 5);
         check(expOk && impOk, "WAV export & drag-and-drop WAV import round-trip succeeds");
+
+        // 10. Test AudioPreviewPlayer live folder audition & waveform peaks
+        AudioPreviewPlayer preview;
+        const bool prevLoaded = preview.loadFile(wavFile, true);
+        std::vector<float> pL(1024, 0.0f), pR(1024, 0.0f);
+        preview.mixIntoOutput(pL.data(), pR.data(), 1024, 44100.0);
+        const auto pInfo = preview.getClipInfo();
+        check(prevLoaded && pInfo.loaded && !pInfo.waveformPeaks.empty() &&
+              peakAbs(pL) > 0.01f && peakAbs(pR) > 0.01f,
+              "Import Audio preview player decodes file, builds waveform, and outputs stereo audio");
 
         cardFile.deleteFile();
         wavFile.deleteFile();
