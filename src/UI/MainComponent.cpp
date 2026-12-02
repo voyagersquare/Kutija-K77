@@ -2,6 +2,19 @@
 
 namespace k77 {
 
+juce::File MainComponent::getAudioSettingsFile() {
+    auto dir = juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
+                   .getChildFile("KutijaK77");
+    dir.createDirectory();
+    return dir.getChildFile("audio_settings.xml");
+}
+
+void MainComponent::saveAudioSettings() const {
+    if (auto xml = deviceManager_.createStateXml()) {
+        xml->writeTo(getAudioSettingsFile());
+    }
+}
+
 MainComponent::MainComponent() {
     utilityBar_ = std::make_unique<TopUtilityBar>(
         engine_,
@@ -16,12 +29,22 @@ MainComponent::MainComponent() {
     addAndMakeVisible(*utilityBar_);
     addAndMakeVisible(*faceplate_);
 
-    // Initialize default Windows/Linux full-duplex audio (2 in, 2 out) + all available MIDI inputs
-    auto err = deviceManager_.initialiseWithDefaultDevices(2, 2);
-    if (err.isNotEmpty()) {
-        // Fallback to output-only if no microphone/line-in is connected
-        deviceManager_.initialiseWithDefaultDevices(0, 2);
+    // Restore previously selected ASIO / WASAPI / DirectSound & MIDI setup if saved
+    std::unique_ptr<juce::XmlElement> savedState;
+    if (auto f = getAudioSettingsFile(); f.existsAsFile()) {
+        savedState = juce::parseXML(f);
     }
+
+    auto err = deviceManager_.initialise(2, 2, savedState.get(), true);
+    if (err.isNotEmpty()) {
+        // Fallback to default output-only if saved device is unplugged or no input exists
+        err = deviceManager_.initialiseWithDefaultDevices(2, 2);
+        if (err.isNotEmpty()) {
+            deviceManager_.initialiseWithDefaultDevices(0, 2);
+        }
+    }
+
+    deviceManager_.addChangeListener(this);
     deviceManager_.addAudioCallback(this);
     deviceManager_.addMidiInputDeviceCallback({}, this);
     for (const auto& info : juce::MidiInput::getAvailableDevices()) {
@@ -32,9 +55,17 @@ MainComponent::MainComponent() {
 }
 
 MainComponent::~MainComponent() {
+    saveAudioSettings();
+    deviceManager_.removeChangeListener(this);
     deviceManager_.removeMidiInputDeviceCallback({}, this);
     deviceManager_.removeAudioCallback(this);
     deviceManager_.closeAudioDevice();
+}
+
+void MainComponent::changeListenerCallback(juce::ChangeBroadcaster* source) {
+    if (source == &deviceManager_) {
+        saveAudioSettings();
+    }
 }
 
 void MainComponent::paint(juce::Graphics& g) {
@@ -68,23 +99,39 @@ void MainComponent::audioDeviceIOCallbackWithContext(const float* const* inputCh
                                                      const juce::AudioIODeviceCallbackContext&) {
     juce::MidiBuffer incomingMidi;
     midiCollector_.removeNextBlockOfMessages(incomingMidi, numSamples);
+
+    // Clear extra channels beyond stereo pair for multi-channel ASIO interfaces
+    for (int ch = 2; ch < numOutputChannels; ++ch) {
+        if (outputChannelData && outputChannelData[ch]) {
+            juce::FloatVectorOperations::clear(outputChannelData[ch], numSamples);
+        }
+    }
+
     engine_.processAudio(inputChannelData, numInputChannels,
-                         outputChannelData, numOutputChannels,
+                         outputChannelData, std::min(2, numOutputChannels),
                          numSamples, incomingMidi);
 }
 
 void MainComponent::openAudioMidiDialog() {
+    // Full ASIO / WASAPI / DirectSound selector with up to 32 stereo-paired I/O channels & ASIO Control Panel!
     auto selector = std::make_unique<juce::AudioDeviceSelectorComponent>(
-        deviceManager_, 0, 2, 1, 2, true, false, true, false);
-    selector->setSize(520, 440);
+        deviceManager_,
+        0, 32,   // min/max input channels (supports multi-channel ASIO interfaces)
+        1, 32,   // min/max output channels
+        true,    // show MIDI inputs
+        false,   // show MIDI output selector
+        true,    // show channels as stereo pairs
+        false    // show all advanced options (buffer size, sample rate, ASIO Control Panel) immediately
+    );
+    selector->setSize(560, 540);
 
     juce::DialogWindow::LaunchOptions opts;
     opts.content.setOwned(selector.release());
-    opts.dialogTitle = "Kutija K-77 — Audio & MIDI Settings";
+    opts.dialogTitle = "Kutija K-77 — Audio (ASIO / WASAPI / DirectSound) & MIDI";
     opts.dialogBackgroundColour = juce::Colour::fromRGB(26, 28, 32);
     opts.escapeKeyTriggersCloseButton = true;
     opts.useNativeTitleBar = true;
-    opts.resizable = false;
+    opts.resizable = true;
     opts.launchAsync();
 }
 

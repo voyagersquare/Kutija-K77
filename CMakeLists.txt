@@ -55,11 +55,21 @@ set(UI_SOURCES
     src/UI/MainComponent.cpp
 )
 
+if(WIN32)
+    FetchContent_Declare(
+        asiosdk
+        GIT_REPOSITORY https://github.com/audiosdk/asio.git
+        GIT_TAG        main
+        GIT_SHALLOW    TRUE
+    )
+    FetchContent_MakeAvailable(asiosdk)
+endif()
+
 # Standalone Windows / Linux GUI Application
 juce_add_gui_app(KutijaK77
     PRODUCT_NAME "Kutija K-77"
     COMPANY_NAME "VoyagerSquare"
-    VERSION      1.0.0
+    VERSION      1.1.0
 )
 
 target_sources(KutijaK77 PRIVATE
@@ -69,12 +79,16 @@ target_sources(KutijaK77 PRIVATE
 )
 
 target_include_directories(KutijaK77 PRIVATE src)
+if(WIN32)
+    target_include_directories(KutijaK77 PRIVATE "${asiosdk_SOURCE_DIR}/common")
+endif()
 
 target_compile_definitions(KutijaK77 PRIVATE
     JUCE_WEB_BROWSER=0
     JUCE_USE_CURL=0
     JUCE_APPLICATION_NAME_STRING="Kutija K-77"
-    JUCE_APPLICATION_VERSION_STRING="1.0.0"
+    JUCE_APPLICATION_VERSION_STRING="1.1.0"
+    JUCE_ASIO=$<IF:$<BOOL:${WIN32}>,1,0>
     JUCE_WASAPI=1
     JUCE_DIRECTSOUND=1
     JUCE_ALSA=1

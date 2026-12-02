@@ -9,7 +9,8 @@ namespace k77 {
 
 class MainComponent : public juce::Component,
                       private juce::AudioIODeviceCallback,
-                      private juce::MidiInputCallback {
+                      private juce::MidiInputCallback,
+                      private juce::ChangeListener {
 public:
     MainComponent();
     ~MainComponent() override;
@@ -27,6 +28,10 @@ private:
     void audioDeviceAboutToStart(juce::AudioIODevice* device) override;
     void audioDeviceStopped() override;
     void handleIncomingMidiMessage(juce::MidiInput* source, const juce::MidiMessage& message) override;
+    void changeListenerCallback(juce::ChangeBroadcaster* source) override;
+
+    static juce::File getAudioSettingsFile();
+    void saveAudioSettings() const;
 
     void openAudioMidiDialog();
     void openImportWavDialog();
