@@ -233,7 +233,9 @@ enum class OperatingMode : int {
     PadFunctionEdit,
     SongFunctionSelect,
     SongFunctionEdit,
+    SampleBuffer,
     PadAssign,
+    PadAssignChoosePad,
     SamplingStandby,
     SamplingRecording,
     ResampleStandby,
@@ -253,24 +255,28 @@ enum class OperatingMode : int {
 };
 
 struct HardwareLeds {
-    bool effectA     = true;
-    bool effectB     = false;
-    bool effectOn    = false;
-    bool padEnable   = false;
-    bool songRec     = false;
-    bool songPlay    = false;
-    bool playlist    = false;
-    bool autoSync    = false;
-    bool peak        = false;
-    bool bank[3]     = {true, false, false};
-    bool padActive[8]= {false, false, false, false, false, false, false, false};
-    bool sourceActive= false;
-    bool loopMark    = false;
-    bool recordLed   = false;
-    bool resampleLed = false;
-    bool padFuncLed  = false;
-    bool songFuncLed = false;
-    bool effectSync  = false;
+    bool effectA       = true;
+    bool effectB       = false;
+    bool effectOn      = false;
+    bool padEnable     = false;
+    bool songRec       = false;
+    bool songPlay      = false;
+    bool playlist      = false;
+    bool autoSync      = false;
+    bool peak          = false;
+    bool bank[3]       = {true, false, false};
+    bool padActive[8]  = {false, false, false, false, false, false, false, false};
+    bool sourceActive  = false;
+    bool loopMark      = false;
+    bool recordLed     = false;
+    bool recordStandby = false; // Blinks red LED above RECORD
+    bool recordActive  = false; // Solid red LED above RECORD
+    bool resampleLed   = false;
+    bool padAssignLed  = false;
+    bool samplePlayLed = false;
+    bool padFuncLed    = false;
+    bool songFuncLed   = false;
+    bool effectSync    = false;
 };
 
 struct HardwareUiSnapshot {

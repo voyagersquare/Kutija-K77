@@ -96,6 +96,15 @@ private:
 
     void finishRecording();
     void applyPadAssignMajorScale(int baseSlot);
+    void assignSlotToPadUnlocked(int slotIdx, int globalPadIdx, bool autoAssigned);
+    int  findNextFreeSampleSlot() const;
+    int  stepOccupiedSlot(int currentSlot, int delta) const;
+    int  findNextFreePadInBank(int bankIdx) const;
+    double getMaxRecordSecondsForGrade() const;
+    void triggerBufferSampleAudition(int slotIdx);
+    void stopBufferAudition();
+    bool isBufferAuditionPlaying() const;
+
     void stepValueParameter(int delta);
     void updateEffectSelection();
     void setTransientDisplay(const std::string& code6, const std::string& hint, double seconds = 1.6);
@@ -139,6 +148,9 @@ private:
     int   autoRecThreshold_ = 0;      // 0=Manual, 1..3=Auto-start sensitivity
     int   midiChannel_      = 0;      // 0=OMNI, 1..16 = specific channel
     int   padAssignSlot_    = 0;
+    int   bufferSlot_       = 0;      // Selected recorded sample in Buffer (0..31)
+    int   recTargetSlot_    = 0;      // Target slot shown as SMPL 1..32 in Standby
+    double recMaxSeconds_   = 30.0;   // Max record duration for current GRADE & RAM
     int   autoSyncMasterPad_= -1;
     int   autoSyncSlavePad_ = -1;
     bool  autoSyncPitchMode_= false;  // false=TimeStretch, true=Pitch

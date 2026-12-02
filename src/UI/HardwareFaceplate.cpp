@@ -392,11 +392,39 @@ void HardwareFaceplate::paint(juce::Graphics& g) {
         }
     }
 
-    // Active highlight rings for toggleable mode buttons (RECORD, RE-SAMPLE, PAD/SONG FUNC, EFFECT SYNC)
+    // 7. Small Red Hardware LED directly above RECORD (blinks in Standby, solid red while Recording)
+    {
+        const float recLedR = fp.getWidth() * 0.0046f;
+        const juce::Point<float> recLedPt(fp.getX() + 0.790f * fp.getWidth(),
+                                          fp.getY() + 0.351f * fp.getHeight());
+        const float bezelR = recLedR * 1.45f;
+        g.setColour(juce::Colour::fromRGB(10, 11, 13));
+        g.fillEllipse(recLedPt.x - bezelR, recLedPt.y - bezelR, bezelR * 2.0f, bezelR * 2.0f);
+        g.setColour(juce::Colour::fromRGBA(255, 255, 255, 30));
+        g.drawEllipse(recLedPt.x - bezelR, recLedPt.y - bezelR, bezelR * 2.0f, bezelR * 2.0f, 0.8f);
+
+        // Unlit dark-red translucent LED dome
+        g.setColour(juce::Colour::fromRGB(52, 12, 16));
+        g.fillEllipse(recLedPt.x - recLedR, recLedPt.y - recLedR, recLedR * 2.0f, recLedR * 2.0f);
+        g.setColour(juce::Colour::fromRGBA(215, 140, 145, 60));
+        g.fillEllipse(recLedPt.x - recLedR * 0.45f, recLedPt.y - recLedR * 0.55f, recLedR * 0.55f, recLedR * 0.45f);
+
+        // Blink (~2.5 Hz) during Standby / Auto-Rec Armed; Solid bright red while Recording
+        const bool blinkPhase = ((juce::Time::getMillisecondCounter() / 200) % 2) == 0;
+        const bool recLit = snap_.leds.recordActive || (snap_.leds.recordStandby && blinkPhase);
+        if (recLit) {
+            drawLedGlow(g, recLedPt, recLedR, "red", true);
+        }
+    }
+
+    // 8. Active highlight rings for toggleable mode buttons (RECORD, RE-SAMPLE, PAD ASSIGN, PLAY/STOP, PAD/SONG FUNC, EFFECT SYNC)
+    const bool blinkOn = ((juce::Time::getMillisecondCounter() / 200) % 2) == 0;
     for (const auto& b : buttons_) {
         bool litBtn = false;
-        if (b.id == "record")      litBtn = snap_.leds.recordLed;
+        if (b.id == "record")      litBtn = snap_.leds.recordActive || (snap_.leds.recordStandby && blinkOn);
         if (b.id == "resample")    litBtn = snap_.leds.resampleLed;
+        if (b.id == "pad_assign")  litBtn = snap_.leds.padAssignLed;
+        if (b.id == "sample_play") litBtn = snap_.leds.samplePlayLed;
         if (b.id == "func_pad")    litBtn = snap_.leds.padFuncLed;
         if (b.id == "func_song")   litBtn = snap_.leds.songFuncLed;
         if (b.id == "effect_sync") litBtn = snap_.leds.effectSync;

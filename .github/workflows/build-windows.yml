@@ -49,12 +49,12 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         shell: pwsh
         run: |
-          $tag = if ("${{ github.ref }}".StartsWith("refs/tags/")) { "${{ github.ref_name }}" } else { "v1.3.0" }
+          $tag = if ("${{ github.ref }}".StartsWith("refs/tags/")) { "${{ github.ref_name }}" } else { "v1.4.0" }
           gh release view $tag 2>$null
           if ($LASTEXITCODE -eq 0) {
             gh release upload $tag dist/KutijaK77.exe dist/KutijaK77-Windows-x64.zip --clobber
           } else {
             gh release create $tag dist/KutijaK77.exe dist/KutijaK77-Windows-x64.zip `
-              --title "Kutija K-77 $tag (Empty Startup + PC Audio Rec + Import Audio Preview + Pad LEDs)" `
-              --notes "Samostalni Windows x64 program **Kutija K-77 $tag**: pokreće se potpuno prazan bez demo kit-a, podržava **PC Audio** snimanje unutarnjeg zvuka računala (Windows WASAPI Loopback), **Import Audio** preglednik mapa s preslušavanjem samplova i prikazom valnog oblika, male **zelene LED lampice iznad svakog PAD-a** kada je odabran, punu **ASIO** podršku i sve tipkovničke prečace."
+              --title "Kutija K-77 $tag (GATE Mode + Red RECORD LED + Sample Buffer + Bank/PAD ASSIGN)" `
+              --notes "Samostalni Windows x64 program **Kutija K-77 $tag**: autentičan **GATE** mod (PAD FUNCTION → Pad 8 → +/- ili EDIT 1), crvena LED lampica iznad **RECORD** (treperi u Standby modu s prikazom SMPL 1/2/3, stalno svijetli dok snima s prikazom rECord i duljinom prema odabranoj GRADE kvaliteti), **Sample Buffer** preslušavanje s **PLAY/STOP** i listanje s **+/-**, dodjela na odabranu Banku + PAD (2× **PAD ASSIGN** → željeni PAD ili automatski po redu PAD 1, PAD 2...)."
           }

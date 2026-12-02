@@ -233,6 +233,85 @@ int main() {
         wavFile.deleteFile();
     }
 
+    // 11. Test GATE mode via PAD FUNCTION -> Pad 8 (TRIGGER/GATE) -> +/- toggle
+    {
+        eng.resetFactoryDemo();
+        eng.pressPad(7, 115); // Select sustained Rhodes chord on Bank 1 Pad 8
+        eng.pressButton("func_pad");
+        eng.pressPad(7, 115); // Pad 8 = TRIGGER/GATE
+        check(eng.getSnapshot().display6 == "trIG  ", "PAD FUNCTION -> Pad 8 displays trIG initially");
+        eng.pressButton("plus");
+        check(eng.getSnapshot().display6 == "GAtE  " && eng.getPadParams(7).gateMode,
+              "Pressing + in TRIGGER/GATE switches pad to GATE mode");
+        eng.pressButton("exit");
+
+        std::vector<float> heldL, heldR, relL, relR;
+        eng.pressPad(7, 120);
+        runAudioBlocks(eng, 1024, nullptr, &heldL, &heldR);
+        eng.releasePad(7);
+        runAudioBlocks(eng, 1024, nullptr, &relL, &relR);
+        check(peakAbs(heldL) > 0.05f && peakAbs(relL) < 1e-4f,
+              "GATE mode plays while held and stops immediately on pad release");
+    }
+
+    // 12. Test Authentic RECORD Standby (SMPL 1 + blink LED) -> RECORD (rECord + solid LED) -> Buffer -> PLAY/STOP -> +/- -> Bank + 2x PAD ASSIGN
+    {
+        eng.resetEmpty();
+        std::vector<float> sineA(4096), sineB(4096);
+        for (int i = 0; i < 4096; ++i) {
+            sineA[static_cast<size_t>(i)] = 0.65f * std::sin(2.0f * 3.1415926f * 330.0f * i / 44100.0f);
+            sineB[static_cast<size_t>(i)] = 0.65f * std::sin(2.0f * 3.1415926f * 660.0f * i / 44100.0f);
+        }
+
+        // Record SMPL 1 into Buffer
+        eng.pressButton("record"); // Standby
+        auto stSnap = eng.getSnapshot();
+        check(stSnap.leds.recordStandby && !stSnap.leds.recordActive && stSnap.display6 == "SnPL 1",
+              "RECORD Standby blinks red LED and displays SMPL 1");
+
+        eng.pressButton("record"); // Start recording
+        auto recSnap = eng.getSnapshot();
+        check(recSnap.leds.recordActive && !recSnap.leds.recordStandby && recSnap.display6 == "rECord",
+              "RECORD Active lights solid red LED and displays rECord");
+
+        runAudioBlocks(eng, 4096, &sineA);
+        eng.pressButton("record"); // Finish -> Buffer (pad 0 stays unassigned!)
+        check(eng.getPadParams(0).sampleIndex == -1 && eng.getMemory().getSlot(0)->occupied,
+              "Finished recording stays in Sample Buffer without overwriting pads");
+
+        // Record SMPL 2 into Buffer
+        eng.pressButton("record"); // Standby -> SMPL 2
+        check(eng.getSnapshot().display6 == "SnPL 2", "Second RECORD Standby advances to SMPL 2");
+        eng.pressButton("record"); // Start
+        runAudioBlocks(eng, 4096, &sineB);
+        eng.pressButton("sample_play"); // Finish -> Buffer SMPL 2
+
+        // Browse buffer with +/- and audition with PLAY/STOP
+        eng.pressButton("minus"); // Back to SMPL 1
+        check(eng.getSnapshot().display6 == "SnPL 1", "+/- cycles through recorded samples in Buffer");
+        eng.pressButton("sample_play"); // Audition SMPL 1 directly from Buffer
+        std::vector<float> audL, audR;
+        runAudioBlocks(eng, 1024, nullptr, &audL, &audR);
+        check(peakAbs(audL) > 0.05f, "PLAY/STOP auditions recorded Buffer sample directly");
+        eng.pressButton("sample_play"); // Stop audition
+
+        // Choose Bank 2, double-click PAD ASSIGN, and place SMPL 1 on Bank 2 Pad 5 (global index 12)
+        eng.pressButton("bank_2");
+        eng.pressButton("pad_assign"); // 1st click
+        eng.pressButton("pad_assign"); // 2nd click -> Choose Pad
+        eng.pressPad(4, 118);          // Pad 5 in Bank 2
+        check(eng.getPadParams(12).sampleIndex == 0,
+              "Bank select + double-click PAD ASSIGN + Pad places Buffer sample on chosen Bank/Pad");
+
+        // Auto-assign SMPL 2 sequentially to first free pad in Bank 2 (Pad 1 = global index 8)
+        eng.pressButton("plus");       // Select SMPL 2
+        eng.pressButton("pad_assign"); // 1st click
+        eng.pressButton("pad_assign"); // 2nd click
+        eng.pressButton("pad_assign"); // 3rd click -> Auto sequential Pad 1 in Bank 2
+        check(eng.getPadParams(8).sampleIndex == 1,
+              "Auto PAD ASSIGN places sample sequentially on next free pad in selected Bank");
+    }
+
     std::cout << "\n=== Kutija K-77 Test Summary: " << gPassed << " passed, " << gFailed << " failed ===\n";
     return (gFailed == 0) ? 0 : 1;
 }

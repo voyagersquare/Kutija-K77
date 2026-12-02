@@ -230,6 +230,119 @@ void SamplerEngine::releasePadInternal(int globalPadIdx, bool fromSequencer) {
     }
 }
 
+int SamplerEngine::findNextFreeSampleSlot() const {
+    for (int i = 0; i < kMaxSampleSlots; ++i) {
+        auto s = memory_.getSlot(i);
+        if (!s || !s->occupied) return i;
+    }
+    return -1;
+}
+
+int SamplerEngine::stepOccupiedSlot(int currentSlot, int delta) const {
+    if (delta == 0) return std::clamp(currentSlot, 0, kMaxSampleSlots - 1);
+    const int dir = (delta > 0) ? 1 : -1;
+    int idx = std::clamp(currentSlot, 0, kMaxSampleSlots - 1);
+    for (int step = 0; step < kMaxSampleSlots; ++step) {
+        idx = (idx + dir + kMaxSampleSlots) % kMaxSampleSlots;
+        auto s = memory_.getSlot(idx);
+        if (s && s->occupied) return idx;
+    }
+    return std::clamp(currentSlot, 0, kMaxSampleSlots - 1);
+}
+
+int SamplerEngine::findNextFreePadInBank(int bankIdx) const {
+    bankIdx = std::clamp(bankIdx, 0, kNumBanks - 1);
+    const int base = bankIdx * kPadsPerBank;
+    for (int i = 0; i < kPadsPerBank; ++i) {
+        if (pads_[static_cast<size_t>(base + i)].sampleIndex < 0) return base + i;
+    }
+    return base;
+}
+
+double SamplerEngine::getMaxRecordSecondsForGrade() const {
+    // Authentic ST-224 single-sample duration limit per GRADE & Mono/Stereo, capped by remaining RAM
+    double gradeMax = 30.0;
+    if (extendedMemory_) {
+        gradeMax = stereoSampling_ ? 60.0 : 120.0;
+    } else {
+        switch (samplingGrade_) {
+            case SampleGrade::HiFi_32k:     gradeMax = stereoSampling_ ? 15.0 : 30.0;  break;
+            case SampleGrade::Standard_16k: gradeMax = stereoSampling_ ? 30.0 : 60.0;  break;
+            case SampleGrade::LoFi_8k:      gradeMax = stereoSampling_ ? 60.0 : 120.0; break;
+        }
+    }
+    const double rem = memory_.getRemainingSeconds(samplingGrade_, stereoSampling_, extendedMemory_);
+    return std::max(0.0, std::min(gradeMax, rem));
+}
+
+void SamplerEngine::stopBufferAudition() {
+    for (auto& v : voices_) {
+        if (v.active && v.padIndex < 0) v.active = false;
+    }
+}
+
+bool SamplerEngine::isBufferAuditionPlaying() const {
+    for (const auto& v : voices_) {
+        if (v.active && v.padIndex < 0) return true;
+    }
+    return false;
+}
+
+void SamplerEngine::triggerBufferSampleAudition(int slotIdx) {
+    stopBufferAudition();
+    auto sample = memory_.getSlot(slotIdx);
+    if (!sample || !sample->occupied || sample->numFrames() <= 0) return;
+
+    int freeIdx = -1;
+    for (int i = 0; i < kMaxVoicesMono; ++i) {
+        if (!voices_[static_cast<size_t>(i)].active) { freeIdx = i; break; }
+    }
+    if (freeIdx < 0) freeIdx = 0;
+
+    Voice& v = voices_[static_cast<size_t>(freeIdx)];
+    v.active     = true;
+    v.padIndex   = -1; // Dedicated Sample Buffer audition voice
+    v.slotIndex  = slotIdx;
+    v.isStereo   = sample->isStereo;
+    v.startFrame = 0.0;
+    v.endFrame   = static_cast<double>(sample->numFrames());
+    v.reverse    = false;
+    v.playPos    = 0.0;
+    v.looping    = false;
+    v.gateMode   = false;
+    v.fxEnabled  = false;
+    v.velocity   = 1.0f;
+    v.gainL      = 1.0f;
+    v.gainR      = 1.0f;
+    v.age        = ++voiceCounter_;
+    v.sample     = sample;
+}
+
+void SamplerEngine::assignSlotToPadUnlocked(int slotIdx, int globalPadIdx, bool autoAssigned) {
+    auto s = memory_.getSlot(slotIdx);
+    if (!s || !s->occupied) return;
+    globalPadIdx = std::clamp(globalPadIdx, 0, kTotalPads - 1);
+    const int bankIdx = globalPadIdx / kPadsPerBank;
+    const int padInBank = globalPadIdx % kPadsPerBank;
+
+    stopBufferAudition();
+    auto& p = pads_[static_cast<size_t>(globalPadIdx)];
+    p.sampleIndex   = slotIdx;
+    p.startSample   = 0;
+    p.offsetSamples = 0;
+    p.endSample     = s->numFrames();
+    p.estimatedBpm  = memory_.estimateLoopBpm(slotIdx, 0, p.endSample);
+
+    currentBank_ = bankIdx;
+    selectedPad_ = globalPadIdx;
+    triggerPadInternal(globalPadIdx, 118, false);
+
+    setTransientDisplay("b" + std::to_string(bankIdx + 1) + "-Pd" + std::to_string(padInBank + 1),
+                        std::string(autoAssigned ? "Auto-Assigned SMPL " : "Assigned SMPL ") +
+                        std::to_string(slotIdx + 1) + " -> Bank " + std::to_string(bankIdx + 1) +
+                        " Pad " + std::to_string(padInBank + 1), 1.9);
+}
+
 void SamplerEngine::finishRecording() {
     recArmed_ = false;
     recActive_ = false;
@@ -247,31 +360,26 @@ void SamplerEngine::finishRecording() {
         std::copy(recBufR_.begin(), recBufR_.begin() + n, cap.getWritePointer(1));
     }
 
-    const std::string name = recIsResample_ ? "RESAMP" : "SAMPLE";
-    const int slot = memory_.storeAudio(-1, cap, sampleRate_, samplingGrade_,
+    const int preferredSlot = recIsResample_ ? -1 : recTargetSlot_;
+    const std::string name = (recIsResample_ ? "RESAMP " : "SMPL ") +
+                             std::to_string((preferredSlot >= 0 ? preferredSlot : std::max(0, findNextFreeSampleSlot())) + 1);
+    const int slot = memory_.storeAudio(preferredSlot, cap, sampleRate_, samplingGrade_,
                                         stereoSampling_, name, vintageDac18Bit_, extendedMemory_);
     recBufL_.clear();
     recBufR_.clear();
 
     if (slot >= 0) {
         lastRecordedSlot_ = slot;
-        // Automatically assign to selected pad if unassigned, or enter Pad Assign
-        auto& selPad = pads_[static_cast<size_t>(selectedPad_)];
-        if (selPad.sampleIndex < 0) {
-            selPad.sampleIndex = slot;
-            auto s = memory_.getSlot(slot);
-            selPad.startSample = 0;
-            selPad.offsetSamples = 0;
-            selPad.endSample = s ? s->numFrames() : 0;
-            selPad.estimatedBpm = memory_.estimateLoopBpm(slot, 0, selPad.endSample);
-        }
-        padAssignSlot_ = slot;
-        setTransientDisplay("S-" + fmtInt(slot + 1, 2) + "  ",
-                            (recIsResample_ ? "Resampled to Slot " : "Recorded to Slot ") + std::to_string(slot + 1), 2.0);
+        bufferSlot_       = slot;
+        padAssignSlot_    = slot;
+        mode_ = OperatingMode::SampleBuffer;
+        setTransientDisplay("SnPL" + fmtInt(slot + 1, 2),
+                            (recIsResample_ ? "Resampled into Buffer: SMPL " : "Recorded into Buffer: SMPL ") +
+                            std::to_string(slot + 1) + " — PLAY/STOP to listen, +/- to browse, BANK + PAD ASSIGN", 2.4);
     } else {
         setTransientDisplay("FULL  ", "Memory full! Erase or Optimize samples.", 2.2);
+        mode_ = OperatingMode::Normal;
     }
-    mode_ = OperatingMode::Normal;
 }
 
 void SamplerEngine::applyPadAssignMajorScale(int baseSlot) {
@@ -316,30 +424,27 @@ void SamplerEngine::pressPad(int padInBank0to7, uint8_t velocity) {
         // Pads 1..8 map directly to LEVEL, TUNING, START, OFFSET, END, PAN, REVERSE, TRIG/GATE!
         padFuncParam_ = static_cast<PadFunctionParam>(padInBank0to7);
         mode_ = OperatingMode::PadFunctionEdit;
+        transientUntilSec_ = 0.0;
         return;
     }
 
     if (mode_ == OperatingMode::SongFunctionSelect) {
         songFuncParam_ = static_cast<SongFunctionParam>(padInBank0to7);
         mode_ = OperatingMode::SongFunctionEdit;
+        transientUntilSec_ = 0.0;
         return;
     }
 
-    if (mode_ == OperatingMode::PadAssign) {
-        auto s = memory_.getSlot(padAssignSlot_);
-        if (s && s->occupied) {
-            auto& p = pads_[static_cast<size_t>(globalIdx)];
-            p.sampleIndex   = padAssignSlot_;
-            p.startSample   = 0;
-            p.offsetSamples = 0;
-            p.endSample     = s->numFrames();
-            p.estimatedBpm  = memory_.estimateLoopBpm(padAssignSlot_, 0, p.endSample);
-            selectedPad_ = globalIdx;
-            triggerPadInternal(globalIdx, velocity, false);
-            setTransientDisplay("ASn-" + fmtInt(padAssignSlot_ + 1, 2),
-                                "Assigned Slot " + std::to_string(padAssignSlot_ + 1) + " to Pad " + std::to_string(padInBank0to7 + 1), 1.5);
-        }
+    if (mode_ == OperatingMode::PadAssign || mode_ == OperatingMode::PadAssignChoosePad) {
+        assignSlotToPadUnlocked(padAssignSlot_, globalIdx, false);
+        mode_ = OperatingMode::SampleBuffer;
         return;
+    }
+
+    if (mode_ == OperatingMode::SampleBuffer) {
+        // Pressing any pad exits Buffer preview and triggers the pad normally
+        stopBufferAudition();
+        mode_ = OperatingMode::Normal;
     }
 
     if (mode_ == OperatingMode::AutoSyncMaster) {
@@ -464,12 +569,16 @@ void SamplerEngine::stepValueParameter(int delta) {
                 break;
             case PadFunctionParam::TriggerGate:
                 p.gateMode = !p.gateMode;
+                for (auto& v : voices_) {
+                    if (v.active && v.padIndex == selectedPad_) v.gateMode = p.gateMode;
+                }
                 break;
             case PadFunctionParam::SourceMix:
                 sourceMixLevel_ = std::clamp(sourceMixLevel_ + delta * 2, 0, 100);
                 break;
             default: break;
         }
+        transientUntilSec_ = 0.0;
         return;
     }
 
@@ -504,11 +613,29 @@ void SamplerEngine::stepValueParameter(int delta) {
                 break;
             default: break;
         }
+        transientUntilSec_ = 0.0;
         return;
     }
 
-    if (mode_ == OperatingMode::PadAssign) {
-        padAssignSlot_ = (padAssignSlot_ + delta + kMaxSampleSlots) % kMaxSampleSlots;
+    if (mode_ == OperatingMode::SamplingStandby) {
+        recTargetSlot_ = (recTargetSlot_ + delta + kMaxSampleSlots) % kMaxSampleSlots;
+        transientUntilSec_ = 0.0;
+        return;
+    }
+
+    if (mode_ == OperatingMode::SampleBuffer) {
+        stopBufferAudition();
+        bufferSlot_ = stepOccupiedSlot(bufferSlot_, delta);
+        padAssignSlot_ = bufferSlot_;
+        transientUntilSec_ = 0.0;
+        return;
+    }
+
+    if (mode_ == OperatingMode::PadAssign || mode_ == OperatingMode::PadAssignChoosePad) {
+        stopBufferAudition();
+        padAssignSlot_ = stepOccupiedSlot(padAssignSlot_, delta);
+        bufferSlot_ = padAssignSlot_;
+        transientUntilSec_ = 0.0;
         return;
     }
 
@@ -742,10 +869,12 @@ void SamplerEngine::pressButton(const std::string& id) {
             recIsResample_ = true;
             recArmed_ = false;
             recActive_ = true;
+            recMaxSeconds_ = getMaxRecordSecondsForGrade();
             recBufL_.clear(); recBufR_.clear();
             mode_ = OperatingMode::ResampleRecording;
-            setTransientDisplay("rES-rC", "Resampling LIVE! Play pads/FX, press PLAY/STOP to finish", 2.0);
+            transientUntilSec_ = 0.0;
         } else {
+            stopBufferAudition();
             mode_ = OperatingMode::ResampleStandby;
             recIsResample_ = true;
             setTransientDisplay("rES-rd", "Re-Sample Standby: press RECORD or RE-SAMPLE to start", 2.0);
@@ -759,41 +888,79 @@ void SamplerEngine::pressButton(const std::string& id) {
             recIsResample_ = true;
             recArmed_ = false;
             recActive_ = true;
+            recMaxSeconds_ = getMaxRecordSecondsForGrade();
             recBufL_.clear(); recBufR_.clear();
             mode_ = OperatingMode::ResampleRecording;
-            setTransientDisplay("rES-rC", "Resampling LIVE! Press PLAY/STOP to stop", 1.8);
+            transientUntilSec_ = 0.0;
         } else if (mode_ == OperatingMode::SamplingStandby) {
+            recMaxSeconds_ = getMaxRecordSecondsForGrade();
+            if (recMaxSeconds_ < 0.1) {
+                setTransientDisplay("FULL  ", "Memory full! Erase a sample or enable Ext RAM.", 2.2);
+                mode_ = OperatingMode::Normal;
+                return;
+            }
             recIsResample_ = false;
             recBufL_.clear(); recBufR_.clear();
             if (autoRecThreshold_ > 0) {
                 recArmed_ = true;
                 recActive_ = false;
-                setTransientDisplay("At-rdy", "Auto-Sampling Armed: waiting for input audio...", 2.0);
             } else {
                 recArmed_ = false;
                 recActive_ = true;
-                setTransientDisplay("rEC   ", "Recording audio input... Press PLAY/STOP to stop", 1.8);
             }
             mode_ = OperatingMode::SamplingRecording;
+            transientUntilSec_ = 0.0;
         } else {
+            stopBufferAudition();
             if (specialHeld_) {
                 autoRecThreshold_ = (autoRecThreshold_ + 1) % 4; // 0=Man, 1..3=Auto levels
             }
+            const int freeSlot = findNextFreeSampleSlot();
+            if (freeSlot < 0) {
+                setTransientDisplay("FULL  ", "All 32 sample slots full! Erase a sample first.", 2.4);
+                return;
+            }
+            recTargetSlot_ = freeSlot;
+            recMaxSeconds_ = getMaxRecordSecondsForGrade();
             mode_ = OperatingMode::SamplingStandby;
             recIsResample_ = false;
-            setTransientDisplay(autoRecThreshold_ > 0 ? ("At-" + std::to_string(autoRecThreshold_) + "  ") : "rEC-rd",
-                                autoRecThreshold_ > 0 ? "Auto-Sample Ready (Level " + std::to_string(autoRecThreshold_) + ")"
-                                                      : "Sampling Standby: press RECORD to start", 2.0);
+            transientUntilSec_ = 0.0;
+            if (specialHeld_) {
+                setTransientDisplay(autoRecThreshold_ > 0 ? ("At-" + std::to_string(autoRecThreshold_) + "  ") : "nAnuAL",
+                                    autoRecThreshold_ > 0 ? "Auto-Sample Threshold Level " + std::to_string(autoRecThreshold_)
+                                                          : "Manual Record Standby", 1.2);
+            }
         }
         return;
     }
     if (id == "sample_play") {
         if (mode_ == OperatingMode::SamplingRecording || mode_ == OperatingMode::ResampleRecording) {
             finishRecording();
+        } else if (isBufferAuditionPlaying()) {
+            stopBufferAudition();
+        } else if (mode_ == OperatingMode::SampleBuffer ||
+                   mode_ == OperatingMode::PadAssign ||
+                   mode_ == OperatingMode::PadAssignChoosePad) {
+            const int targetSlot = (mode_ == OperatingMode::SampleBuffer) ? bufferSlot_ : padAssignSlot_;
+            auto s = memory_.getSlot(targetSlot);
+            if (s && s->occupied) {
+                triggerBufferSampleAudition(targetSlot);
+            } else {
+                setTransientDisplay("no-SnP", "Buffer slot empty — press +/- to choose a recorded sample", 1.6);
+            }
         } else if (activeVoiceSlotCount() > 0) {
             stopAllVoices();
         } else {
-            triggerPadInternal(selectedPad_, 120, false);
+            // In Normal mode: play selected pad if assigned, otherwise audition last Buffer sample!
+            if (pads_[static_cast<size_t>(selectedPad_)].sampleIndex >= 0) {
+                triggerPadInternal(selectedPad_, 120, false);
+            } else {
+                auto bs = memory_.getSlot(bufferSlot_);
+                if (bs && bs->occupied) {
+                    mode_ = OperatingMode::SampleBuffer;
+                    triggerBufferSampleAudition(bufferSlot_);
+                }
+            }
         }
         return;
     }
@@ -804,13 +971,45 @@ void SamplerEngine::pressButton(const std::string& id) {
             if (base >= 0) applyPadAssignMajorScale(base);
             return;
         }
+
+        // Ensure padAssignSlot_ points to an occupied sample in memory
+        auto cur = memory_.getSlot(padAssignSlot_);
+        if (!cur || !cur->occupied) {
+            auto buf = memory_.getSlot(bufferSlot_);
+            if (buf && buf->occupied) {
+                padAssignSlot_ = bufferSlot_;
+            } else if (lastRecordedSlot_ >= 0 && memory_.getSlot(lastRecordedSlot_)->occupied) {
+                padAssignSlot_ = lastRecordedSlot_;
+            } else {
+                int firstOcc = -1;
+                for (int i = 0; i < kMaxSampleSlots; ++i) {
+                    if (memory_.getSlot(i)->occupied) { firstOcc = i; break; }
+                }
+                if (firstOcc < 0) {
+                    setTransientDisplay("no-SnP", "No recorded samples in buffer! Record or Import Audio first.", 2.0);
+                    return;
+                }
+                padAssignSlot_ = firstOcc;
+            }
+        }
+        bufferSlot_ = padAssignSlot_;
+
         if (mode_ == OperatingMode::PadAssign) {
-            mode_ = OperatingMode::Normal;
+            // 2nd click on PAD ASSIGN -> Ready to pick target Bank (1-3) + desired PAD (1-8)!
+            mode_ = OperatingMode::PadAssignChoosePad;
+            transientUntilSec_ = 0.0;
+        } else if (mode_ == OperatingMode::PadAssignChoosePad) {
+            // 3rd click on PAD ASSIGN (no manual pad chosen) -> Auto-assign sequentially (PAD 1, PAD 2, PAD 3...) in current Bank!
+            const int nextPadGlobal = findNextFreePadInBank(currentBank_);
+            assignSlotToPadUnlocked(padAssignSlot_, nextPadGlobal, true);
+            // Advance bufferSlot_ to next occupied slot if available
+            bufferSlot_ = stepOccupiedSlot(padAssignSlot_, +1);
+            padAssignSlot_ = bufferSlot_;
+            mode_ = OperatingMode::SampleBuffer;
         } else {
+            // 1st click on PAD ASSIGN -> Enter Pad Assign mode for selected Buffer sample
             mode_ = OperatingMode::PadAssign;
-            if (lastRecordedSlot_ >= 0) padAssignSlot_ = lastRecordedSlot_;
-            setTransientDisplay("ASn-" + fmtInt(padAssignSlot_ + 1, 2),
-                                "Pad Assign: +/- selects sample slot (1-32), press Pad to assign", 2.0);
+            transientUntilSec_ = 0.0;
         }
         return;
     }
@@ -826,7 +1025,9 @@ void SamplerEngine::pressButton(const std::string& id) {
         return;
     }
     if (id == "erase") {
-        const int slotIdx = pads_[static_cast<size_t>(selectedPad_)].sampleIndex;
+        const int slotIdx = (mode_ == OperatingMode::SampleBuffer || mode_ == OperatingMode::PadAssign)
+                                ? bufferSlot_
+                                : pads_[static_cast<size_t>(selectedPad_)].sampleIndex;
         if ((specialHeld_ || mode_ == OperatingMode::EraseConfirm) && slotIdx >= 0) {
             stopAllVoices();
             memory_.eraseSlot(slotIdx);
@@ -867,7 +1068,7 @@ void SamplerEngine::pressButton(const std::string& id) {
             padFuncParam_ = PadFunctionParam::None;
         } else {
             mode_ = OperatingMode::PadFunctionSelect;
-            setTransientDisplay("PAd-Fn", "PAD FUNCTION: Press Pad 1-8 or SOURCE to edit parameter", 2.0);
+            setTransientDisplay("PAd-Fn", "PAD FUNCTION: Press Pad 1-8 (Pad 8 = TRIGGER/GATE) or SOURCE", 2.2);
         }
         return;
     }
@@ -904,20 +1105,28 @@ void SamplerEngine::setEdit1Wheel(float norm01) {
     norm01 = std::clamp(norm01, 0.0f, 1.0f);
     effects_.setEdit1(norm01);
 
-    // In PAD FUNCTION edit mode, EDIT 1 wheel smoothly edits coarse parameter values too!
+    // In PAD FUNCTION edit mode, EDIT 1 wheel smoothly edits parameter values (including Reverse & Trigger/Gate!)
     if (mode_ == OperatingMode::PadFunctionEdit) {
         auto& p = pads_[static_cast<size_t>(selectedPad_)];
         auto slot = memory_.getSlot(p.sampleIndex);
         const int maxLen = (slot && slot->occupied) ? slot->numFrames() : 32000;
         switch (padFuncParam_) {
-            case PadFunctionParam::Level:      p.level = static_cast<int>(std::round(norm01 * 100.0f)); break;
-            case PadFunctionParam::Tuning:     p.tuningSemitones = static_cast<int>(std::round((norm01 - 0.5f) * 72.0f)); break;
-            case PadFunctionParam::StartPoint: p.startSample = std::min(std::max(0, maxLen - 64), static_cast<int>(norm01 * maxLen)); break;
-            case PadFunctionParam::EndPoint:   p.endSample = std::max(p.startSample + 64, static_cast<int>(norm01 * maxLen)); break;
-            case PadFunctionParam::Panning:    p.pan = static_cast<int>(std::round((norm01 - 0.5f) * 30.0f)); break;
-            case PadFunctionParam::SourceMix:  sourceMixLevel_ = static_cast<int>(std::round(norm01 * 100.0f)); break;
+            case PadFunctionParam::Level:       p.level = static_cast<int>(std::round(norm01 * 100.0f)); break;
+            case PadFunctionParam::Tuning:      p.tuningSemitones = static_cast<int>(std::round((norm01 - 0.5f) * 72.0f)); break;
+            case PadFunctionParam::StartPoint:  p.startSample = std::min(std::max(0, maxLen - 64), static_cast<int>(norm01 * maxLen)); break;
+            case PadFunctionParam::EndPoint:    p.endSample = std::max(p.startSample + 64, static_cast<int>(norm01 * maxLen)); break;
+            case PadFunctionParam::Panning:     p.pan = static_cast<int>(std::round((norm01 - 0.5f) * 30.0f)); break;
+            case PadFunctionParam::Reverse:     p.reverse = (norm01 >= 0.5f); break;
+            case PadFunctionParam::TriggerGate:
+                p.gateMode = (norm01 >= 0.5f);
+                for (auto& v : voices_) {
+                    if (v.active && v.padIndex == selectedPad_) v.gateMode = p.gateMode;
+                }
+                break;
+            case PadFunctionParam::SourceMix:   sourceMixLevel_ = static_cast<int>(std::round(norm01 * 100.0f)); break;
             default: break;
         }
+        transientUntilSec_ = 0.0;
     }
 }
 
@@ -1112,7 +1321,8 @@ void SamplerEngine::processAudio(const float* const* inChannels, int numInCh,
     const float outGainLin = outputLevel_ * 1.25f;
     const float srcMixLin = static_cast<float>(sourceMixLevel_) / 100.0f;
     const float autoThresh[4] = {0.0f, 0.03f, 0.08f, 0.18f};
-    const size_t maxRecFrames = static_cast<size_t>(sampleRate_ * 120.0);
+    const size_t maxRecFrames = static_cast<size_t>(std::max(64.0, sampleRate_ * std::max(0.25, recMaxSeconds_)));
+    bool reachedMaxRecLen = false;
 
     for (int i = 0; i < numSamples; ++i) {
         elapsedSec_ += 1.0 / sampleRate_;
@@ -1126,15 +1336,20 @@ void SamplerEngine::processAudio(const float* const* inChannels, int numInCh,
         const float inPeak = std::max(std::abs(inL), std::abs(inR));
         peakHold_ = std::max(inPeak, peakHold_ * 0.9994f);
 
-        // Input Sampling Capture (Manual or Auto-start threshold)
+        // Input Sampling Capture (Manual or Auto-start threshold, capped by GRADE/RAM duration)
         if ((recArmed_ || recActive_) && !recIsResample_) {
             if (recArmed_ && inPeak >= autoThresh[std::clamp(autoRecThreshold_, 1, 3)]) {
                 recArmed_ = false;
                 recActive_ = true;
             }
-            if (recActive_ && recBufL_.size() < maxRecFrames) {
-                recBufL_.push_back(inL);
-                if (stereoSampling_) recBufR_.push_back(inR);
+            if (recActive_) {
+                if (recBufL_.size() < maxRecFrames) {
+                    recBufL_.push_back(inL);
+                    if (stereoSampling_) recBufR_.push_back(inR);
+                }
+                if (recBufL_.size() >= maxRecFrames) {
+                    reachedMaxRecLen = true;
+                }
             }
         }
 
@@ -1155,9 +1370,14 @@ void SamplerEngine::processAudio(const float* const* inChannels, int numInCh,
         for (auto& v : voices_) {
             if (!v.active || !v.sample || !v.sample->occupied) continue;
 
-            const auto& p = pads_[static_cast<size_t>(v.padIndex)];
-            const double semis = static_cast<double>(p.tuningSemitones) + static_cast<double>(p.tuningCents) / 100.0;
-            const double pitchMul = std::pow(2.0, semis / 12.0);
+            double pitchMul = 1.0;
+            bool voiceFxEnabled = false;
+            if (v.padIndex >= 0 && v.padIndex < kTotalPads) {
+                const auto& p = pads_[static_cast<size_t>(v.padIndex)];
+                const double semis = static_cast<double>(p.tuningSemitones) + static_cast<double>(p.tuningCents) / 100.0;
+                pitchMul = std::pow(2.0, semis / 12.0);
+                voiceFxEnabled = p.effectEnabled;
+            }
             const double step = (v.sample->sampleRate / sampleRate_) * pitchMul;
 
             const int totalFrames = v.sample->numFrames();
@@ -1171,7 +1391,7 @@ void SamplerEngine::processAudio(const float* const* inChannels, int numInCh,
             const float sL = (ch0[i0] + frac * (ch0[i1] - ch0[i0])) * v.gainL;
             const float sR = (ch1[i0] + frac * (ch1[i1] - ch1[i0])) * v.gainR;
 
-            if (p.effectEnabled) {
+            if (voiceFxEnabled) {
                 fxBusL += sL;
                 fxBusR += sR;
             } else {
@@ -1202,9 +1422,14 @@ void SamplerEngine::processAudio(const float* const* inChannels, int numInCh,
         float mixR = SampleMemory::process18BitDAC((dryBusR + fxBusR) * outGainLin, vintageDac18Bit_);
 
         // Live Resampling captures post-FX mix (without metronome click!)
-        if (recActive_ && recIsResample_ && recBufL_.size() < maxRecFrames) {
-            recBufL_.push_back(mixL);
-            if (stereoSampling_) recBufR_.push_back(mixR);
+        if (recActive_ && recIsResample_) {
+            if (recBufL_.size() < maxRecFrames) {
+                recBufL_.push_back(mixL);
+                if (stereoSampling_) recBufR_.push_back(mixR);
+            }
+            if (recBufL_.size() >= maxRecFrames) {
+                reachedMaxRecLen = true;
+            }
         }
 
         const float finalL = std::clamp(mixL + click, -1.0f, 1.0f);
@@ -1212,6 +1437,10 @@ void SamplerEngine::processAudio(const float* const* inChannels, int numInCh,
 
         if (numOutCh >= 1 && outChannels[0]) outChannels[0][i] = finalL;
         if (numOutCh >= 2 && outChannels[1]) outChannels[1][i] = finalR;
+    }
+
+    if (reachedMaxRecLen && (mode_ == OperatingMode::SamplingRecording || mode_ == OperatingMode::ResampleRecording)) {
+        finishRecording();
     }
 }
 
@@ -1222,13 +1451,17 @@ std::string SamplerEngine::buildDisplay6Unlocked() const {
         return s;
     }
 
-    if (mode_ == OperatingMode::SamplingRecording) return recArmed_ ? "At-rdy" : "rEC   ";
-    if (mode_ == OperatingMode::ResampleRecording) return "rES-rC";
-    if (mode_ == OperatingMode::PadAssign) return "ASn-" + fmtInt(padAssignSlot_ + 1, 2);
-    if (mode_ == OperatingMode::AutoSyncMaster) return "nAStEr";
-    if (mode_ == OperatingMode::AutoSyncSlave)  return "SLAVE ";
+    if (mode_ == OperatingMode::SamplingStandby)    return "SnPL" + fmtInt(recTargetSlot_ + 1, 2);
+    if (mode_ == OperatingMode::SamplingRecording)  return recArmed_ ? "At-rdy" : "rECord";
+    if (mode_ == OperatingMode::ResampleStandby)    return "rES-rd";
+    if (mode_ == OperatingMode::ResampleRecording)  return "rES-rC";
+    if (mode_ == OperatingMode::SampleBuffer)       return "SnPL" + fmtInt(bufferSlot_ + 1, 2);
+    if (mode_ == OperatingMode::PadAssign)          return "ASn-" + fmtInt(padAssignSlot_ + 1, 2);
+    if (mode_ == OperatingMode::PadAssignChoosePad) return "PAd-? ";
+    if (mode_ == OperatingMode::AutoSyncMaster)     return "nAStEr";
+    if (mode_ == OperatingMode::AutoSyncSlave)      return "SLAVE ";
     if (mode_ == OperatingMode::AutoSyncModeChoose) return autoSyncPitchMode_ ? "PItCH " : "StrtCH";
-    if (mode_ == OperatingMode::CopySongSelect) return "CPY-S" + std::to_string(copyTargetSong_ + 1);
+    if (mode_ == OperatingMode::CopySongSelect)     return "CPY-S" + std::to_string(copyTargetSong_ + 1);
 
     if (mode_ == OperatingMode::PadFunctionEdit) {
         const auto& p = pads_[static_cast<size_t>(selectedPad_)];
@@ -1287,12 +1520,66 @@ std::string SamplerEngine::buildStatusHintUnlocked() const {
     if (elapsedSec_ < transientUntilSec_ && !transientHint_.empty())
         return transientHint_;
 
+    if (mode_ == OperatingMode::SamplingStandby) {
+        std::ostringstream oss;
+        oss << "STANDBY [SMPL " << (recTargetSlot_ + 1) << "]  |  "
+            << gradeShortName(samplingGrade_) << " "
+            << static_cast<int>(gradeToSampleRate(samplingGrade_) / 1000) << "kHz "
+            << (stereoSampling_ ? "ST" : "MONO")
+            << " (max " << static_cast<int>(std::round(getMaxRecordSecondsForGrade())) << "s)  |  Press RECORD to start";
+        return oss.str();
+    }
+    if (mode_ == OperatingMode::SamplingRecording) {
+        const double recSec = static_cast<double>(recBufL_.size()) / std::max(8000.0, sampleRate_);
+        std::ostringstream oss;
+        oss << (recArmed_ ? "AUTO-REC ARMED [SMPL " : "RECORDING [SMPL ") << (recTargetSlot_ + 1) << "]  "
+            << std::fixed << std::setprecision(1) << recSec << "s / " << recMaxSeconds_ << "s  |  "
+            << "Press RECORD or PLAY/STOP to finish";
+        return oss.str();
+    }
+    if (mode_ == OperatingMode::SampleBuffer) {
+        auto s = memory_.getSlot(bufferSlot_);
+        std::ostringstream oss;
+        oss << "BUFFER [SMPL " << (bufferSlot_ + 1) << "]";
+        if (s && s->occupied) {
+            oss << " (" << std::fixed << std::setprecision(1) << s->durationSeconds() << "s, "
+                << static_cast<int>(s->sampleRate / 1000.0) << "kHz " << (s->isStereo ? "ST" : "MONO") << ")";
+        }
+        oss << "  |  PLAY/STOP: Listen  |  +/-: Browse  |  Bank " << (currentBank_ + 1) << " + PAD ASSIGN";
+        return oss.str();
+    }
+    if (mode_ == OperatingMode::PadAssign) {
+        std::ostringstream oss;
+        oss << "PAD ASSIGN [SMPL " << (padAssignSlot_ + 1) << "] -> Bank " << (currentBank_ + 1)
+            << "  |  Click PAD ASSIGN again & pick PAD (or press PAD 1-8 now)";
+        return oss.str();
+    }
+    if (mode_ == OperatingMode::PadAssignChoosePad) {
+        std::ostringstream oss;
+        oss << "CHOOSE PAD [SMPL " << (padAssignSlot_ + 1) << "] -> Bank " << (currentBank_ + 1)
+            << "  |  Press PAD 1-8 (or PAD ASSIGN again for Auto Pad 1..8)";
+        return oss.str();
+    }
+    if (mode_ == OperatingMode::PadFunctionEdit) {
+        const auto& p = pads_[static_cast<size_t>(selectedPad_)];
+        if (padFuncParam_ == PadFunctionParam::TriggerGate) {
+            return "Bank " + std::to_string(currentBank_ + 1) + " Pad " + std::to_string((selectedPad_ % 8) + 1) +
+                   "  |  TRIGGER/GATE: " + (p.gateMode ? "GATE (plays while held)" : "TRIGGER (one-shot)") +
+                   "  |  +/- or EDIT 1 to switch";
+        }
+        if (padFuncParam_ == PadFunctionParam::Reverse) {
+            return "Bank " + std::to_string(currentBank_ + 1) + " Pad " + std::to_string((selectedPad_ % 8) + 1) +
+                   "  |  REVERSE: " + (p.reverse ? "ON" : "OFF") + "  |  +/- or EDIT 1 to switch";
+        }
+    }
+
     const auto& fx = getEffectCatalog()[static_cast<size_t>(effects_.getEffectType())];
     const auto& p = pads_[static_cast<size_t>(selectedPad_)];
     auto slot = memory_.getSlot(p.sampleIndex);
     std::ostringstream oss;
     oss << "Bank " << (currentBank_ + 1) << " Pad " << ((selectedPad_ % 8) + 1)
-        << " [" << (slot && slot->occupied ? slot->name : "Empty") << "]  |  "
+        << " [" << (slot && slot->occupied ? slot->name : "Empty")
+        << (p.gateMode ? " · GATE" : "") << "]  |  "
         << "FX: " << fx.name << (effectOn_ ? " (ON)" : " (OFF)")
         << "  |  BPM: " << std::fixed << std::setprecision(1) << sequencer_.getBpm()
         << "  |  Song " << (sequencer_.getCurrentSongIndex() + 1)
@@ -1325,30 +1612,35 @@ HardwareUiSnapshot SamplerEngine::getSnapshot() const {
     snap.currentMeasure  = sequencer_.getCurrentMeasure();
     snap.currentBeat     = sequencer_.getCurrentBeat();
 
-    snap.leds.effectA      = !effectBankB_;
-    snap.leds.effectB      = effectBankB_;
-    snap.leds.effectOn     = effectOn_;
-    snap.leds.padEnable    = (mode_ == OperatingMode::PadEnableAssign);
-    snap.leds.songRec      = sequencer_.isRecording();
-    snap.leds.songPlay     = sequencer_.isPlaying();
-    snap.leds.playlist     = (mode_ == OperatingMode::Playlist);
-    snap.leds.autoSync     = (mode_ == OperatingMode::AutoSyncMaster ||
-                              mode_ == OperatingMode::AutoSyncSlave ||
-                              mode_ == OperatingMode::AutoSyncModeChoose);
-    snap.leds.peak         = (peakHold_ > 0.88f);
-    snap.leds.bank[0]      = (currentBank_ == 0);
-    snap.leds.bank[1]      = (currentBank_ == 1);
-    snap.leds.bank[2]      = (currentBank_ == 2);
-    snap.leds.sourceActive = sourceActive_;
-    snap.leds.loopMark     = pads_[static_cast<size_t>(selectedPad_)].loopPlayback;
-    snap.leds.recordLed    = (mode_ == OperatingMode::SamplingStandby || mode_ == OperatingMode::SamplingRecording);
-    snap.leds.resampleLed  = (mode_ == OperatingMode::ResampleStandby || mode_ == OperatingMode::ResampleRecording);
-    snap.leds.padFuncLed   = (mode_ == OperatingMode::PadFunctionSelect || mode_ == OperatingMode::PadFunctionEdit);
-    snap.leds.songFuncLed  = (mode_ == OperatingMode::SongFunctionSelect || mode_ == OperatingMode::SongFunctionEdit);
-    snap.leds.effectSync   = effectSync_;
+    snap.leds.effectA       = !effectBankB_;
+    snap.leds.effectB       = effectBankB_;
+    snap.leds.effectOn      = effectOn_;
+    snap.leds.padEnable     = (mode_ == OperatingMode::PadEnableAssign);
+    snap.leds.songRec       = sequencer_.isRecording();
+    snap.leds.songPlay      = sequencer_.isPlaying();
+    snap.leds.playlist      = (mode_ == OperatingMode::Playlist);
+    snap.leds.autoSync      = (mode_ == OperatingMode::AutoSyncMaster ||
+                               mode_ == OperatingMode::AutoSyncSlave ||
+                               mode_ == OperatingMode::AutoSyncModeChoose);
+    snap.leds.peak          = (peakHold_ > 0.88f);
+    snap.leds.bank[0]       = (currentBank_ == 0);
+    snap.leds.bank[1]       = (currentBank_ == 1);
+    snap.leds.bank[2]       = (currentBank_ == 2);
+    snap.leds.sourceActive  = sourceActive_;
+    snap.leds.loopMark      = pads_[static_cast<size_t>(selectedPad_)].loopPlayback;
+    snap.leds.recordStandby = (mode_ == OperatingMode::SamplingStandby ||
+                               (mode_ == OperatingMode::SamplingRecording && recArmed_));
+    snap.leds.recordActive  = (mode_ == OperatingMode::SamplingRecording && recActive_);
+    snap.leds.recordLed     = (snap.leds.recordStandby || snap.leds.recordActive);
+    snap.leds.resampleLed   = (mode_ == OperatingMode::ResampleStandby || mode_ == OperatingMode::ResampleRecording);
+    snap.leds.padAssignLed  = (mode_ == OperatingMode::PadAssign || mode_ == OperatingMode::PadAssignChoosePad);
+    snap.leds.samplePlayLed = isBufferAuditionPlaying();
+    snap.leds.padFuncLed    = (mode_ == OperatingMode::PadFunctionSelect || mode_ == OperatingMode::PadFunctionEdit);
+    snap.leds.songFuncLed   = (mode_ == OperatingMode::SongFunctionSelect || mode_ == OperatingMode::SongFunctionEdit);
+    snap.leds.effectSync    = effectSync_;
 
     for (const auto& v : voices_) {
-        if (v.active && (v.padIndex / kPadsPerBank) == currentBank_) {
+        if (v.active && v.padIndex >= 0 && (v.padIndex / kPadsPerBank) == currentBank_) {
             snap.leds.padActive[v.padIndex % kPadsPerBank] = true;
         }
     }
