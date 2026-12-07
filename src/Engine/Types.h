@@ -261,6 +261,7 @@ struct HardwareLeds {
     bool effectOn      = false;
     bool padEnable     = false;
     bool songRec       = false;
+    bool songRecArmed  = false; // Blinks red LED above SONG REC while armed (waiting for SONG PLAY/STOP)
     bool songPlay      = false;
     bool playlist      = false;
     bool autoSync      = false;

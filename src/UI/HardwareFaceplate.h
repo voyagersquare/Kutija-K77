@@ -97,14 +97,17 @@ private:
     // Right-click latch / hold state (emulates holding a button or pad continuously for 2-button combos)
     std::vector<std::string> latchedButtons_;
     std::array<bool, 8>      latchedPads_{};
-    bool                     latchedSource_ = false;
+    bool                     latchedSource_   = false;
+    bool                     latchedLoopMark_ = false;
     bool isButtonLatched(const std::string& id) const;
     void releaseAllLatched();
 
-    // Keyboard held key tracking (for GATE pads, SOURCE pad, and SPECIAL modifier)
+    // Keyboard held key tracking (for GATE/Playlist pads, SOURCE, SPECIAL, TAP BPM, and LOOP/MARK)
     std::array<bool, 8> keyPadHeld_{};
-    bool keySourceHeld_  = false;
-    bool keySpecialHeld_ = false;
+    bool keySourceHeld_   = false;
+    bool keySpecialHeld_  = false;
+    bool keyTapBpmHeld_   = false;
+    bool keyLoopMarkHeld_ = false;
 };
 
 } // namespace k77

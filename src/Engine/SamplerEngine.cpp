@@ -53,6 +53,12 @@ void SamplerEngine::resetEmpty() {
     currentBank_ = 0;
     selectedPad_ = 0;
     mode_ = OperatingMode::Normal;
+    sequencer_.selectSong(0);
+    sequencer_.setPlaylistMode(false);
+    songRecArmed_ = false;
+    tapBpmHeld_ = false;
+    loopMarkHeld_ = false;
+    playlistPadHeld_.fill(false);
     recArmed_ = false;
     recActive_ = false;
     recIsResample_ = false;
@@ -75,6 +81,12 @@ void SamplerEngine::resetFactoryDemo() {
     std::lock_guard<std::mutex> lock(mutex_);
     stopAllVoices();
     sequencer_.stop();
+    sequencer_.selectSong(0);
+    sequencer_.setPlaylistMode(false);
+    songRecArmed_ = false;
+    tapBpmHeld_ = false;
+    loopMarkHeld_ = false;
+    playlistPadHeld_.fill(false);
     memory_.loadFactoryDemoSamples();
     sequencer_.loadFactoryDemoSongs();
 
@@ -405,9 +417,11 @@ void SamplerEngine::pressPad(int padInBank0to7, uint8_t velocity) {
     const int globalIdx = currentBank_ * kPadsPerBank + padInBank0to7;
 
     if (mode_ == OperatingMode::Playlist) {
+        playlistPadHeld_[static_cast<size_t>(padInBank0to7)] = true;
+        stopAllVoices(); // Crisp DJ-style immediate cut to new Song
         sequencer_.triggerPlaylistSong(padInBank0to7);
-        setTransientDisplay("PL  -" + std::to_string(padInBank0to7 + 1),
-                            "Playlist: Triggering Song " + std::to_string(padInBank0to7 + 1), 1.4);
+        effects_.setBpm(sequencer_.getBpm());
+        transientUntilSec_ = 0.0;
         return;
     }
 
@@ -494,6 +508,18 @@ void SamplerEngine::pressPad(int padInBank0to7, uint8_t velocity) {
 void SamplerEngine::releasePad(int padInBank0to7) {
     std::lock_guard<std::mutex> lock(mutex_);
     padInBank0to7 = std::clamp(padInBank0to7, 0, kPadsPerBank - 1);
+
+    if (mode_ == OperatingMode::Playlist) {
+        playlistPadHeld_[static_cast<size_t>(padInBank0to7)] = false;
+        // Option A (100% hardware Gate-Hold): when LOOP/MARK Hold is OFF, releasing the active Song's pad stops immediately!
+        if (!sequencer_.isPlaylistLoop() && sequencer_.isPlaying() &&
+            sequencer_.getCurrentSongIndex() == padInBank0to7) {
+            sequencer_.stop();
+            stopAllVoices();
+        }
+        return;
+    }
+
     const int globalIdx = currentBank_ * kPadsPerBank + padInBank0to7;
     sequencer_.setRealtimeErasePad(globalIdx, false);
     releasePadInternal(globalIdx, false);
@@ -521,10 +547,33 @@ void SamplerEngine::releaseSourcePad() {}
 
 void SamplerEngine::pressLoopMark() {
     std::lock_guard<std::mutex> lock(mutex_);
+    loopMarkHeld_ = true;
+
     if (mode_ == OperatingMode::Playlist) {
-        sequencer_.setPlaylistLoop(!sequencer_.isPlaylistLoop());
-        setTransientDisplay(sequencer_.isPlaylistLoop() ? "LP  on" : "LP oFF",
-                            std::string("Playlist Song Loop ") + (sequencer_.isPlaylistLoop() ? "ON" : "OFF"), 1.4);
+        const bool nextHold = !sequencer_.isPlaylistLoop();
+        sequencer_.setPlaylistLoop(nextHold);
+        if (!nextHold && sequencer_.isPlaying()) {
+            const int curSong = sequencer_.getCurrentSongIndex();
+            const bool stillHeld = (curSong >= 0 && curSong < kPadsPerBank &&
+                                    playlistPadHeld_[static_cast<size_t>(curSong)]);
+            if (!stillHeld) {
+                sequencer_.stop();
+                stopAllVoices();
+            }
+        }
+        setTransientDisplay(nextHold ? "HoLdon" : "HoLdoF",
+                            nextHold ? "Playlist HOLD/LOOP ON: Songs loop hands-free until next pad or STOP"
+                                     : "Playlist HOLD/LOOP OFF: Hold pad to play (Gate-Hold)", 1.6);
+        return;
+    }
+
+    // Authentic ST-224: Pressing LOOP/MARK during Song Playback toggles Song Loop ON/OFF (without altering pad loop!)
+    if (sequencer_.isPlaying() && !sequencer_.isRecording()) {
+        const bool nextLoop = !sequencer_.isSongLoop();
+        sequencer_.setSongLoop(nextLoop);
+        setTransientDisplay(nextLoop ? "LP  on" : "LP oFF",
+                            nextLoop ? "Song Loop Playback ON (repeats continuously)"
+                                     : "Song Loop Playback OFF (plays once)", 1.4);
         return;
     }
 
@@ -554,6 +603,11 @@ void SamplerEngine::pressLoopMark() {
     }
     setTransientDisplay(p.loopPlayback ? "LP  on" : "LP oFF",
                         "Pad Loop Playback " + std::string(p.loopPlayback ? "ON" : "OFF"), 1.3);
+}
+
+void SamplerEngine::releaseLoopMark() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    loopMarkHeld_ = false;
 }
 
 void SamplerEngine::stepValueParameter(int delta) {
@@ -672,17 +726,29 @@ void SamplerEngine::stepValueParameter(int delta) {
         return;
     }
 
-    if (mode_ == OperatingMode::Normal) {
-        if (specialHeld_) {
-            // SPECIAL + +/- switches current Song (1..8)!
-            sequencer_.selectSong((sequencer_.getCurrentSongIndex() + delta + kNumSongs) % kNumSongs);
-            setTransientDisplay("Sng-" + std::to_string(sequencer_.getCurrentSongIndex() + 1) + " ",
-                                "Selected Song " + std::to_string(sequencer_.getCurrentSongIndex() + 1), 1.3);
-        } else {
-            // Adjust BPM cleanly
-            sequencer_.setBpm(std::round((sequencer_.getBpm() + delta * 1.0) * 10.0) / 10.0);
-            effects_.setBpm(sequencer_.getBpm());
-        }
+    if (mode_ == OperatingMode::DeleteSongConfirm) {
+        sequencer_.selectSong((sequencer_.getCurrentSongIndex() + delta + kNumSongs) % kNumSongs);
+        effects_.setBpm(sequencer_.getBpm());
+        setTransientDisplay("dEL-S" + std::to_string(sequencer_.getCurrentSongIndex() + 1),
+                            "DELETE Song " + std::to_string(sequencer_.getCurrentSongIndex() + 1) +
+                            "? Press DELETE again to confirm, or EXIT to cancel", 2.0);
+        return;
+    }
+
+    // Authentic ST-224 (Manual p. 49 Step 5): Hold TAP BPM + press [-]/[+] adjusts Song BPM!
+    if (tapBpmHeld_) {
+        const double step = specialHeld_ ? 0.1 : 1.0;
+        sequencer_.setBpm(std::round((sequencer_.getBpm() + delta * step) * 10.0) / 10.0);
+        effects_.setBpm(sequencer_.getBpm());
+        transientUntilSec_ = 0.0;
+        return;
+    }
+
+    // Authentic ST-224 (Manual p. 48): In Normal mode (stopped), [-]/[+] selects Song 1..8 directly!
+    if (mode_ == OperatingMode::Normal && !sequencer_.isPlaying()) {
+        sequencer_.selectSong((sequencer_.getCurrentSongIndex() + delta + kNumSongs) % kNumSongs);
+        effects_.setBpm(sequencer_.getBpm());
+        transientUntilSec_ = 0.0;
     }
 }
 
@@ -731,11 +797,25 @@ void SamplerEngine::pressButton(const std::string& id) {
     }
 
     // --- Sequencer & Song Controls ---
+    // Authentic ST-224 (Manual p. 49 Step 6 & p. 50 Step 9):
+    // Press (or hold) SONG REC -> arms Song Record (red LED blinks) -> press SONG PLAY/STOP -> starts Pre-Count & Overdub Recording!
+    // Press SONG REC or SONG PLAY/STOP while recording -> stops recording cleanly.
     if (id == "song_rec") {
         if (sequencer_.isPlaying() && sequencer_.isRecording()) {
             sequencer_.stop();
+            songRecArmed_ = false;
+        } else if (sequencer_.isPlaying()) {
+            // Punch into live Overdub recording while Song is already playing
+            sequencer_.setRecording(true);
+            songRecArmed_ = false;
+            transientUntilSec_ = 0.0;
         } else {
-            sequencer_.startPlayback(true);
+            if (mode_ == OperatingMode::Playlist) {
+                mode_ = OperatingMode::Normal;
+                sequencer_.setPlaylistMode(false);
+                playlistPadHeld_.fill(false);
+            }
+            songRecArmed_ = !songRecArmed_;
             transientUntilSec_ = 0.0;
         }
         return;
@@ -743,22 +823,39 @@ void SamplerEngine::pressButton(const std::string& id) {
     if (id == "song_play") {
         if (sequencer_.isPlaying()) {
             sequencer_.stop();
+            stopAllVoices();
+            songRecArmed_ = false;
+        } else if (songRecArmed_) {
+            songRecArmed_ = false;
+            sequencer_.startPlayback(true, true);
+            transientUntilSec_ = 0.0;
         } else {
-            sequencer_.startPlayback(false);
+            // Plays once by default; holding LOOP/MARK + SONG PLAY/STOP (or pressing LOOP/MARK during play) loops continuously!
+            sequencer_.startPlayback(false, loopMarkHeld_);
+            transientUntilSec_ = 0.0;
         }
         return;
     }
     if (id == "playlist") {
         const bool next = (mode_ != OperatingMode::Playlist);
+        if (sequencer_.isPlaying()) {
+            sequencer_.stop();
+            stopAllVoices();
+        }
+        songRecArmed_ = false;
+        playlistPadHeld_.fill(false);
         mode_ = next ? OperatingMode::Playlist : OperatingMode::Normal;
         sequencer_.setPlaylistMode(next);
         setTransientDisplay(next ? "PL-on " : "PL-oFF",
-                            next ? "Playlist Mode: Pads 1-8 trigger Songs 1-8" : "Exited Playlist Mode", 1.6);
+                            next ? "PLAYLIST ON: Hold Pads 1-8 to play Songs 1-8 | LOOP/MARK = Hold/Loop mode"
+                                 : "Exited Playlist Mode", 1.8);
         return;
     }
     if (id == "tap_bpm") {
+        tapBpmHeld_ = true;
         sequencer_.tapBpm(elapsedSec_);
         effects_.setBpm(sequencer_.getBpm());
+        transientUntilSec_ = 0.0;
         return;
     }
     if (id == "auto_sync") {
@@ -805,6 +902,14 @@ void SamplerEngine::pressButton(const std::string& id) {
             recArmed_ = recActive_ = false;
             recBufL_.clear(); recBufR_.clear();
         }
+        if (mode_ == OperatingMode::Playlist && sequencer_.isPlaying()) {
+            sequencer_.stop();
+            stopAllVoices();
+        }
+        songRecArmed_ = false;
+        tapBpmHeld_ = false;
+        loopMarkHeld_ = false;
+        playlistPadHeld_.fill(false);
         mode_ = OperatingMode::Normal;
         padFuncParam_ = PadFunctionParam::None;
         songFuncParam_ = SongFunctionParam::None;
@@ -1119,6 +1224,8 @@ void SamplerEngine::releaseButton(const std::string& id) {
     } else if (id == "delete") {
         deleteHeld_ = false;
         sequencer_.clearRealtimeErasePads();
+    } else if (id == "tap_bpm") {
+        tapBpmHeld_ = false;
     }
 }
 
@@ -1540,7 +1647,12 @@ std::string SamplerEngine::buildDisplay6Unlocked() const {
         }
     }
 
-    // Default / Sequencer Playing Display: Pre-Count ("-011-1") or Measure[3] Beat[1] - Song[1] ("0011-1")
+    // Authentic ST-224 (Manual p. 49 Step 5): Holding TAP BPM shows current Song BPM ("bP 120")
+    if (tapBpmHeld_) {
+        return "bP " + fmtInt(static_cast<int>(std::round(sequencer_.getBpm())), 3);
+    }
+
+    // Sequencer Playing Display: Pre-Count ("-011-1") or Measure[3] Beat[1] - Song[1] ("0011-1")
     if (sequencer_.isPlaying()) {
         std::ostringstream oss;
         if (sequencer_.isInPreCount()) {
@@ -1555,16 +1667,27 @@ std::string SamplerEngine::buildDisplay6Unlocked() const {
         return oss.str();
     }
 
-    // Idle: Show BPM + Song/Sample slot cleanly (e.g., "120-01")
-    std::ostringstream oss;
-    oss << std::setw(3) << std::setfill(' ') << static_cast<int>(std::round(sequencer_.getBpm()))
-        << "-" << std::setw(2) << std::setfill('0') << (sequencer_.getCurrentSongIndex() + 1);
-    return oss.str();
+    // Playlist idle display: "PL  -1" (Gate-Hold) or "PLH -1" (HOLD/LOOP active)
+    if (mode_ == OperatingMode::Playlist) {
+        return std::string(sequencer_.isPlaylistLoop() ? "PLH -" : "PL  -") +
+               std::to_string(sequencer_.getCurrentSongIndex() + 1);
+    }
+
+    // Authentic ST-224 Idle Display (Manual p. 48): Measure Beat - Song# ("0011-1" .. "0011-8")
+    return "0011-" + std::to_string(sequencer_.getCurrentSongIndex() + 1);
 }
 
 std::string SamplerEngine::buildStatusHintUnlocked() const {
     if (elapsedSec_ < transientUntilSec_ && !transientHint_.empty())
         return transientHint_;
+
+    if (tapBpmHeld_) {
+        std::ostringstream oss;
+        oss << "TAP BPM [Song " << (sequencer_.getCurrentSongIndex() + 1) << "]  |  BPM: "
+            << std::fixed << std::setprecision(1) << sequencer_.getBpm()
+            << "  |  Tap rhythm OR hold TAP BPM + (- / +) to adjust (SPECIAL = 0.1)";
+        return oss.str();
+    }
 
     if (sequencer_.isPlaying() && sequencer_.isInPreCount()) {
         std::ostringstream oss;
@@ -1573,6 +1696,41 @@ std::string SamplerEngine::buildStatusHintUnlocked() const {
             << "  |  BPM: " << std::fixed << std::setprecision(1) << sequencer_.getBpm()
             << "  |  Song " << (sequencer_.getCurrentSongIndex() + 1)
             << "  |  Get ready for Measure 1 Beat 1!";
+        return oss.str();
+    }
+
+    if (songRecArmed_ && !sequencer_.isPlaying()) {
+        const auto& s = sequencer_.getCurrentSong();
+        std::ostringstream oss;
+        oss << "SONG REC ARMED [Song " << (sequencer_.getCurrentSongIndex() + 1)
+            << " · " << s.barLength << " bars · " << std::fixed << std::setprecision(1) << s.bpm
+            << " BPM]  |  Press SONG PLAY/STOP to start recording!";
+        return oss.str();
+    }
+
+    if (mode_ == OperatingMode::Playlist) {
+        std::ostringstream oss;
+        oss << "PLAYLIST [Song " << (sequencer_.getCurrentSongIndex() + 1)
+            << " · " << std::fixed << std::setprecision(1) << sequencer_.getBpm() << " BPM]  |  "
+            << "HOLD/LOOP: " << (sequencer_.isPlaylistLoop() ? "ON (hands-free loop)" : "OFF (hold pad to play)")
+            << "  |  Pads 1-8 = Songs 1-8  |  LOOP/MARK = Hold";
+        return oss.str();
+    }
+
+    if (sequencer_.isPlaying()) {
+        const auto& s = sequencer_.getCurrentSong();
+        std::ostringstream oss;
+        oss << (sequencer_.isRecording() ? "SONG REC (OVERDUB)" : "SONG PLAY")
+            << " [Song " << (sequencer_.getCurrentSongIndex() + 1)
+            << " · Bar " << sequencer_.getCurrentMeasure() << "/" << s.barLength
+            << " Beat " << sequencer_.getCurrentBeat() << "]  |  "
+            << "BPM: " << std::fixed << std::setprecision(1) << s.bpm << "  |  ";
+        if (sequencer_.isRecording()) {
+            oss << "Tap pads to overdub  |  DELETE+Pad to erase  |  SONG PLAY/STOP to finish";
+        } else {
+            oss << "LOOP: " << (sequencer_.isSongLoop() ? "ON" : "OFF (1x)")
+                << " (press LOOP/MARK to toggle)  |  SONG REC = punch-in Overdub";
+        }
         return oss.str();
     }
 
@@ -1670,8 +1828,8 @@ std::string SamplerEngine::buildStatusHintUnlocked() const {
         << " [" << (slot && slot->occupied ? slot->name : "Empty")
         << (p.gateMode ? " · GATE" : "") << "]  |  "
         << "FX: " << fx.name << (effectOn_ ? " (ON)" : " (OFF)")
-        << "  |  BPM: " << std::fixed << std::setprecision(1) << sequencer_.getBpm()
         << "  |  Song " << (sequencer_.getCurrentSongIndex() + 1)
+        << " · BPM: " << std::fixed << std::setprecision(1) << sequencer_.getBpm()
         << "  |  " << gradeShortName(samplingGrade_) << " "
         << static_cast<int>(gradeToSampleRate(samplingGrade_) / 1000) << "kHz "
         << (stereoSampling_ ? "ST" : "MONO");
@@ -1706,6 +1864,7 @@ HardwareUiSnapshot SamplerEngine::getSnapshot() const {
     snap.leds.effectOn      = effectOn_;
     snap.leds.padEnable     = (mode_ == OperatingMode::PadEnableAssign);
     snap.leds.songRec       = sequencer_.isRecording();
+    snap.leds.songRecArmed  = (songRecArmed_ && !sequencer_.isRecording());
     snap.leds.songPlay      = sequencer_.isPlaying();
     snap.leds.playlist      = (mode_ == OperatingMode::Playlist);
     snap.leds.autoSync      = (mode_ == OperatingMode::AutoSyncMaster ||
@@ -1716,7 +1875,13 @@ HardwareUiSnapshot SamplerEngine::getSnapshot() const {
     snap.leds.bank[1]       = (currentBank_ == 1);
     snap.leds.bank[2]       = (currentBank_ == 2);
     snap.leds.sourceActive  = sourceActive_;
-    snap.leds.loopMark      = pads_[static_cast<size_t>(selectedPad_)].loopPlayback;
+    if (mode_ == OperatingMode::Playlist) {
+        snap.leds.loopMark = sequencer_.isPlaylistLoop();
+    } else if (sequencer_.isPlaying() && !sequencer_.isRecording()) {
+        snap.leds.loopMark = sequencer_.isSongLoop();
+    } else {
+        snap.leds.loopMark = pads_[static_cast<size_t>(selectedPad_)].loopPlayback;
+    }
     snap.leds.recordStandby = (mode_ == OperatingMode::SamplingStandby ||
                                (mode_ == OperatingMode::SamplingRecording && recArmed_));
     snap.leds.recordActive  = (mode_ == OperatingMode::SamplingRecording && recActive_);

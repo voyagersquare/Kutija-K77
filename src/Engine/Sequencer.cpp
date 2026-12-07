@@ -26,16 +26,17 @@ void Sequencer::selectSong(int songIdx) {
     }
 }
 
-void Sequencer::startPlayback(bool record) {
+void Sequencer::startPlayback(bool record, bool loopPlayback) {
     auto& song = getCurrentSong();
     const int bpb = std::max(2, song.beatsPerBar);
     playing_ = true;
     recording_ = record;
+    songLoop_ = record ? true : loopPlayback;
     tickPos_ = 0.0;
     lastTick_ = -1;
     lastBeatPlayed_ = -1;
-    queuedPlaylistSong_ = -1;
     clickEnv_ = 0.0f;
+    for (auto& ev : song.events) ev.skipOnce = false;
 
     if (record && song.preCount > 0) {
         inPreCount_         = true;
@@ -57,6 +58,7 @@ void Sequencer::startPlayback(bool record) {
 void Sequencer::stop() {
     playing_ = false;
     recording_ = false;
+    songLoop_ = false;
     inPreCount_ = false;
     tickPos_ = 0.0;
     lastTick_ = -1;
@@ -66,24 +68,30 @@ void Sequencer::stop() {
     preCountTotalBeats_ = 0;
     currentMeasure_ = 1;
     currentBeat_ = 1;
-    queuedPlaylistSong_ = -1;
     clickEnv_ = 0.0f;
     for (auto& ev : getCurrentSong().events) ev.skipOnce = false;
 }
 
+void Sequencer::setRecording(bool record) {
+    if (!playing_) return;
+    recording_ = record;
+    if (record) {
+        songLoop_ = true; // Recording/Overdub always loops continuously
+    }
+}
+
 void Sequencer::setPlaylistMode(bool on) {
     playlistMode_ = on;
-    if (!on) queuedPlaylistSong_ = -1;
+    if (!on) {
+        playlistLoop_ = false;
+    }
 }
 
 void Sequencer::triggerPlaylistSong(int songIdx) {
     songIdx = std::clamp(songIdx, 0, kNumSongs - 1);
-    if (!playing_) {
-        currentSong_ = songIdx;
-        startPlayback(false);
-    } else {
-        queuedPlaylistSong_ = songIdx;
-    }
+    currentSong_ = songIdx;
+    // Authentic ST-224 DJ-style immediate switch from Measure 1 Beat 1
+    startPlayback(false, true);
 }
 
 void Sequencer::setBpm(double bpm) {
@@ -454,30 +462,19 @@ float Sequencer::processSample() {
         // Fire remaining events up to end of song
         fireEventsInTickRange(lastTick_, total - 1);
 
-        if (playlistMode_ && queuedPlaylistSong_ >= 0) {
-            currentSong_ = queuedPlaylistSong_;
-            queuedPlaylistSong_ = -1;
-            tickPos_ = 0.0;
-            lastTick_ = -1;
-            lastBeatPlayed_ = -1;
-        } else if (playlistMode_ && !playlistLoop_) {
-            int nextSong = (currentSong_ + 1) % kNumSongs;
-            if (!songs_[static_cast<size_t>(nextSong)].events.empty()) {
-                currentSong_ = nextSong;
-                tickPos_ = 0.0;
-                lastTick_ = -1;
-                lastBeatPlayed_ = -1;
-            } else {
-                stop();
-                return renderClick();
-            }
-        } else {
-            // Loop current song seamlessly back to Measure 1, Beat 1
+        // Authentic ST-224 end-of-song rules:
+        // - SONG REC (Overdub): always loops continuously
+        // - PLAYLIST: loops seamlessly while pad is held (Option A) or while LOOP/MARK Hold is ON (never auto-chains!)
+        // - SONG PLAY: loops only when Song Loop (LOOP/MARK) is active; otherwise plays once and stops!
+        if (recording_ || playlistMode_ || songLoop_) {
             tickPos_ -= static_cast<double>(total);
             lastTick_ = -1;
             lastBeatPlayed_ = -1;
+            curTick = static_cast<int64_t>(std::floor(tickPos_));
+        } else {
+            stop();
+            return renderClick();
         }
-        curTick = static_cast<int64_t>(std::floor(tickPos_));
     }
 
     if (curTick > lastTick_) {

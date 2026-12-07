@@ -49,12 +49,12 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         shell: pwsh
         run: |
-          $tag = if ("${{ github.ref }}".StartsWith("refs/tags/")) { "${{ github.ref_name }}" } else { "v1.6.3" }
+          $tag = if ("${{ github.ref }}".StartsWith("refs/tags/")) { "${{ github.ref_name }}" } else { "v1.7.0" }
           gh release view $tag 2>$null
           if ($LASTEXITCODE -eq 0) {
             gh release upload $tag dist/KutijaK77.exe dist/KutijaK77-Windows-x64.zip --clobber
           } else {
             gh release create $tag dist/KutijaK77.exe dist/KutijaK77-Windows-x64.zip `
-              --title "Kutija K-77 $tag (Fixed Double-Trigger During Song Recording)" `
-              --notes "Samostalni Windows x64 program **Kutija K-77 $tag**: ispravljen problem duplanja zvuka (flam / dvostruko okidanje) pri udaranju padova uživo tijekom snimanja u sekvencer (**SONG REC**), kada je Quantize pomicao notu unaprijed pa ju je playhead odmah ponovno okidao; uz ispravljeni Pre-Count, naglašeni Metronom i desni klik (HOLD)."
+              --title "Kutija K-77 $tag (Authentic Hardware Song Mode & Playlist Mode)" `
+              --notes "Samostalni Windows x64 program **Kutija K-77 $tag**: 100% hardverski vjeran **Song Mode** i **Playlist Mode** (Opcija A Gate-Hold + LOOP/MARK Hold): +/- direktno bira Song 1-8 (ekran 0011-1), drzi TAP BPM + (-/+) za BPM (ekran bP 120), SONG REC + SONG PLAY/STOP za snimanje s Overdub petljom, SONG PLAY/STOP jednokratno ili LOOP/MARK za loop, te Playlist trenutno DJ prebacivanje izmedu Songova 1-8 s tocnim LED lampicama."
           }

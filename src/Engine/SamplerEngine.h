@@ -31,6 +31,7 @@ public:
     void pressSourcePad();
     void releaseSourcePad();
     void pressLoopMark();
+    void releaseLoopMark();
 
     void setEffectDial(int pos0to10);
     void setEdit1Wheel(float norm01);
@@ -137,6 +138,10 @@ private:
     bool  effectSync_       = false;
     bool  specialHeld_      = false;
     bool  deleteHeld_       = false;
+    bool  tapBpmHeld_       = false;
+    bool  loopMarkHeld_     = false;
+    bool  songRecArmed_     = false;
+    std::array<bool, kPadsPerBank> playlistPadHeld_{};
     bool  sourceActive_     = false;
     bool  sourceFxEnabled_  = true;
     int   sourceMixLevel_   = 80;     // 0..100

@@ -23,13 +23,16 @@ public:
     SongData& getSong(int idx) { return songs_[static_cast<size_t>(std::clamp(idx, 0, kNumSongs - 1))]; }
     const SongData& getSong(int idx) const { return songs_[static_cast<size_t>(std::clamp(idx, 0, kNumSongs - 1))]; }
 
-    void startPlayback(bool record);
+    void startPlayback(bool record, bool loopPlayback = false);
     void stop();
+    void setRecording(bool record);
+    void setSongLoop(bool loop) { songLoop_ = loop; }
+    bool isSongLoop() const { return songLoop_; }
     bool isPlaying() const { return playing_; }
     bool isRecording() const { return recording_; }
     bool isInPreCount() const { return inPreCount_; }
 
-    // Playlist mode: pads 1..8 trigger songs 1..8; loopCurrent loops the active song
+    // Playlist mode: pads 1..8 trigger songs 1..8 immediately; playlistLoop = Hold/Loop mode
     void setPlaylistMode(bool on);
     bool isPlaylistMode() const { return playlistMode_; }
     void setPlaylistLoop(bool loop) { playlistLoop_ = loop; }
@@ -81,10 +84,10 @@ private:
     double sampleRate_    = 44100.0;
     bool   playing_       = false;
     bool   recording_     = false;
+    bool   songLoop_      = false;
     bool   inPreCount_    = false;
     bool   playlistMode_  = false;
     bool   playlistLoop_  = false;
-    int    queuedPlaylistSong_ = -1;
 
     double  tickPos_            = 0.0;
     int64_t lastTick_           = -1;

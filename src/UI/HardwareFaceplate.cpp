@@ -288,12 +288,13 @@ void HardwareFaceplate::paint(juce::Graphics& g) {
     }
 
     // 5. All 12 Panel Indicator LEDs
+    const bool blinkPhase = ((juce::Time::getMillisecondCounter() / 200) % 2) == 0;
     auto isLedLit = [&](const std::string& id) -> bool {
         if (id == "led_effect_a")   return snap_.leds.effectA;
         if (id == "led_effect_b")   return snap_.leds.effectB;
         if (id == "led_effect_on")  return snap_.leds.effectOn;
         if (id == "led_pad_enable") return snap_.leds.padEnable;
-        if (id == "led_song_rec")   return snap_.leds.songRec;
+        if (id == "led_song_rec")   return snap_.leds.songRec || (snap_.leds.songRecArmed && blinkPhase);
         if (id == "led_song_play")  return snap_.leds.songPlay;
         if (id == "led_playlist")   return snap_.leds.playlist;
         if (id == "led_auto_sync")  return snap_.leds.autoSync;
@@ -322,10 +323,18 @@ void HardwareFaceplate::paint(juce::Graphics& g) {
 
         if (p.id.rfind("pad_", 0) == 0) {
             const int padNum0 = std::stoi(p.id.substr(4)) - 1;
-            playing        = snap_.leds.padActive[padNum0];
-            selected       = ((snap_.selectedPad % 8) == padNum0);
-            hasTopGreenLed = true;
-            topGreenLedLit = selected;
+            if (snap_.mode == OperatingMode::Playlist) {
+                // In Playlist Mode, Pads 1..8 map directly to Songs 1..8!
+                selected       = (snap_.currentSong == padNum0);
+                playing        = (snap_.leds.songPlay && snap_.currentSong == padNum0);
+                hasTopGreenLed = true;
+                topGreenLedLit = selected;
+            } else {
+                playing        = snap_.leds.padActive[padNum0];
+                selected       = ((snap_.selectedPad % 8) == padNum0);
+                hasTopGreenLed = true;
+                topGreenLedLit = selected;
+            }
         } else if (p.id == "source") {
             playing        = snap_.leds.sourceActive;
             hasTopGreenLed = true;
@@ -364,7 +373,7 @@ void HardwareFaceplate::paint(juce::Graphics& g) {
             g.setColour(juce::Colour::fromRGBA(140, 210, 150, 65));
             g.fillEllipse(ledPt.x - padLedR * 0.45f, ledPt.y - padLedR * 0.55f, padLedR * 0.55f, padLedR * 0.45f);
 
-            // Bright green glow when this PAD is selected
+            // Bright green glow when this PAD (or Song in Playlist mode) is selected
             if (topGreenLedLit) {
                 drawLedGlow(g, ledPt, padLedR, "green", true);
             }
@@ -375,6 +384,8 @@ void HardwareFaceplate::paint(juce::Graphics& g) {
             padLatchedCheck = latchedPads_[static_cast<size_t>(std::stoi(p.id.substr(4)) - 1)];
         } else if (p.id == "source") {
             padLatchedCheck = latchedSource_;
+        } else if (p.id == "loop_mark") {
+            padLatchedCheck = latchedLoopMark_;
         }
 
         if (playing || pressed || dropHover || selected || padLatchedCheck) {
@@ -382,12 +393,7 @@ void HardwareFaceplate::paint(juce::Graphics& g) {
             g.addTransform(juce::AffineTransform::rotation(-p.angleDeg * kDegToRad, px, py));
             juce::Rectangle<float> r(px - pw * 0.5f, py - ph * 0.5f, pw, ph);
 
-            bool padLatched = false;
-            if (p.id.rfind("pad_", 0) == 0) {
-                padLatched = latchedPads_[static_cast<size_t>(std::stoi(p.id.substr(4)) - 1)];
-            } else if (p.id == "source") {
-                padLatched = latchedSource_;
-            }
+            const bool padLatched = padLatchedCheck;
 
             if (dropHover) {
                 g.setColour(juce::Colour::fromRGBA(246, 130, 32, 90));
@@ -506,6 +512,10 @@ void HardwareFaceplate::releaseAllLatched() {
         latchedSource_ = false;
         engine_.releaseSourcePad();
     }
+    if (latchedLoopMark_) {
+        latchedLoopMark_ = false;
+        engine_.releaseLoopMark();
+    }
 }
 
 void HardwareFaceplate::mouseDown(const juce::MouseEvent& e) {
@@ -551,7 +561,13 @@ void HardwareFaceplate::mouseDown(const juce::MouseEvent& e) {
                     engine_.pressSourcePad();
                 }
             } else if (p.id == "loop_mark") {
-                engine_.pressLoopMark();
+                if (latchedLoopMark_) {
+                    latchedLoopMark_ = false;
+                    engine_.releaseLoopMark();
+                } else {
+                    latchedLoopMark_ = true;
+                    engine_.pressLoopMark();
+                }
             }
             repaint();
             return;
@@ -616,6 +632,11 @@ void HardwareFaceplate::mouseDown(const juce::MouseEvent& e) {
             engine_.releaseSourcePad();
             repaint();
             return;
+        } else if (p.id == "loop_mark" && latchedLoopMark_) {
+            latchedLoopMark_ = false;
+            engine_.releaseLoopMark();
+            repaint();
+            return;
         }
 
         activePadIdx_ = pIdx;
@@ -674,6 +695,8 @@ void HardwareFaceplate::mouseUp(const juce::MouseEvent&) {
         const auto& p = pads_[static_cast<size_t>(activePadIdx_)];
         if (p.id == "source" && !latchedSource_) {
             engine_.releaseSourcePad();
+        } else if (p.id == "loop_mark" && !latchedLoopMark_) {
+            engine_.releaseLoopMark();
         } else if (p.id.rfind("pad_", 0) == 0) {
             const int padNum0 = std::stoi(p.id.substr(4)) - 1;
             if (!latchedPads_[static_cast<size_t>(padNum0)]) {
@@ -809,8 +832,20 @@ bool HardwareFaceplate::keyPressed(const juce::KeyPress& key) {
     if (ch == 'h') { engine_.pressButton("pad_assign");  return true; }
 
     // Sequencer & Loop/Exit
-    if (ch == 'l') { engine_.pressLoopMark(); return true; }
-    if (ch == 't') { engine_.pressButton("tap_bpm");   return true; }
+    if (ch == 'l') {
+        if (!keyLoopMarkHeld_) {
+            keyLoopMarkHeld_ = true;
+            engine_.pressLoopMark();
+        }
+        return true;
+    }
+    if (ch == 't') {
+        if (!keyTapBpmHeld_) {
+            keyTapBpmHeld_ = true;
+            engine_.pressButton("tap_bpm");
+        }
+        return true;
+    }
     if (ch == 'j') { engine_.pressButton("auto_sync"); return true; }
     if (ch == 'b') { engine_.pressButton("playlist");  return true; }
     if (code == juce::KeyPress::spaceKey)  { engine_.pressButton("song_play"); return true; }
@@ -835,6 +870,14 @@ bool HardwareFaceplate::keyStateChanged(bool /*isKeyDown*/) {
     if (keySpecialHeld_ && !juce::KeyPress::isKeyCurrentlyDown('0')) {
         keySpecialHeld_ = false;
         engine_.releaseButton("special");
+    }
+    if (keyTapBpmHeld_ && !juce::KeyPress::isKeyCurrentlyDown('T')) {
+        keyTapBpmHeld_ = false;
+        engine_.releaseButton("tap_bpm");
+    }
+    if (keyLoopMarkHeld_ && !juce::KeyPress::isKeyCurrentlyDown('L')) {
+        keyLoopMarkHeld_ = false;
+        engine_.releaseLoopMark();
     }
     return false;
 }

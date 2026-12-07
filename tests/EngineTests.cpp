@@ -442,6 +442,123 @@ int main() {
               "Live SONG REC forward-quantized pad hit does NOT double-trigger and plays cleanly on next loop");
     }
 
+    // 16. Test Authentic ST-224 Song Selection (+/- -> 0011-1..0011-8) & TAP BPM Hold + +/- (bP 120)
+    {
+        eng.resetFactoryDemo();
+        runAudioBlocks(eng, 44100 * 3); // Let 2.5s startup notice expire to idle display
+        check(eng.getSequencer().getCurrentSongIndex() == 0 && eng.getSnapshot().display6 == "0011-1",
+              "Idle Normal mode displays authentic ST-224 0011-1 (Measure/Beat - Song 1)");
+
+        eng.pressButton("plus");
+        check(eng.getSequencer().getCurrentSongIndex() == 1 && eng.getSnapshot().display6 == "0011-2",
+              "Pressing + in Normal mode directly selects Song 2 (0011-2)");
+
+        const double bpmBefore = eng.getSequencer().getBpm();
+        eng.pressButton("tap_bpm"); // Hold TAP BPM
+        check(eng.getSnapshot().display6.rfind("bP ", 0) == 0,
+              "Holding TAP BPM displays Song BPM (bP xxx)");
+        eng.pressButton("plus");
+        eng.pressButton("plus");
+        eng.releaseButton("tap_bpm");
+        check(std::abs(eng.getSequencer().getBpm() - (bpmBefore + 2.0)) < 0.01 &&
+              eng.getSequencer().getCurrentSongIndex() == 1,
+              "Holding TAP BPM + pressing +/- adjusts Song BPM without changing Song slot");
+    }
+
+    // 17. Test Authentic 2-Step / Combo SONG REC Arming + SONG PLAY/STOP Recording Start
+    {
+        eng.resetFactoryDemo();
+        eng.pressButton("song_rec"); // Arms Song Record (blinking red LED, NOT playing yet)
+        auto armSnap = eng.getSnapshot();
+        check(armSnap.leds.songRecArmed && !armSnap.leds.songRec && !eng.getSequencer().isPlaying(),
+              "Pressing SONG REC arms recording (blinking red LED) and waits for SONG PLAY/STOP");
+
+        eng.pressButton("song_play"); // Starts Pre-Count & Recording
+        check(eng.getSequencer().isPlaying() && eng.getSequencer().isRecording() &&
+              eng.getSnapshot().leds.songRec && !eng.getSnapshot().leds.songRecArmed,
+              "Pressing SONG PLAY/STOP after SONG REC starts recording with solid red LED");
+
+        eng.pressButton("song_play"); // Stops recording
+        check(!eng.getSequencer().isPlaying() && !eng.getSequencer().isRecording(),
+              "Pressing SONG PLAY/STOP terminates recording cleanly");
+    }
+
+    // 18. Test Song Playback One-Shot (SONG PLAY/STOP) vs Continuous Loop (LOOP/MARK + SONG PLAY/STOP)
+    {
+        eng.resetFactoryDemo();
+        auto& s = eng.getSequencer().getSong(0);
+        s.barLength = 1;
+        s.beatsPerBar = 4;
+        s.bpm = 120.0; // 1 bar = 88200 samples
+
+        // One-shot playback: should stop automatically at end of bar 1
+        eng.pressButton("song_play");
+        runAudioBlocks(eng, 90000);
+        check(!eng.getSequencer().isPlaying(),
+              "Normal SONG PLAY/STOP plays Song once and stops cleanly at end");
+
+        // Loop playback via holding LOOP/MARK + SONG PLAY/STOP: must keep looping past bar 1!
+        eng.pressLoopMark();
+        eng.pressButton("song_play");
+        eng.releaseLoopMark();
+        runAudioBlocks(eng, 110000);
+        check(eng.getSequencer().isPlaying() && eng.getSequencer().isSongLoop(),
+              "Holding LOOP/MARK + SONG PLAY/STOP loops Song continuously");
+        eng.pressButton("song_play"); // Stop
+    }
+
+    // 19. Test Playlist Mode Option A (Hardware Gate-Hold) & Immediate DJ Switching (No Auto-Chaining!)
+    {
+        eng.resetFactoryDemo();
+        eng.pressButton("playlist");
+        check(eng.getSnapshot().mode == OperatingMode::Playlist && eng.getSnapshot().leds.playlist,
+              "PLAYLIST button enters Playlist Mode and lights PLAYLIST LED");
+
+        // Press & hold Pad 1 -> Song 1 plays immediately
+        eng.pressPad(0, 120);
+        runAudioBlocks(eng, 4096);
+        check(eng.getSequencer().isPlaying() && eng.getSequencer().getCurrentSongIndex() == 0,
+              "Playlist Pad 1 immediately plays Song 1");
+
+        // Hit Pad 2 while Song 1 is playing -> IMMEDIATELY switches to Song 2 (no waiting for end of bar!)
+        eng.pressPad(1, 120);
+        runAudioBlocks(eng, 1024);
+        check(eng.getSequencer().isPlaying() && eng.getSequencer().getCurrentSongIndex() == 1,
+              "Playlist Pad 2 immediately switches DJ-style to Song 2");
+
+        // Release Pad 2 while LOOP/MARK Hold is OFF -> Option A Gate-Hold stops playback immediately!
+        eng.releasePad(1);
+        check(!eng.getSequencer().isPlaying(),
+              "Playlist Option A Gate-Hold stops Song immediately on pad release when LOOP/MARK is OFF");
+    }
+
+    // 20. Test Playlist Mode with LOOP/MARK (Hold / Loop Mode ON)
+    {
+        eng.pressLoopMark(); // Enable Playlist HOLD/LOOP
+        check(eng.getSequencer().isPlaylistLoop() && eng.getSnapshot().leds.loopMark,
+              "LOOP/MARK in Playlist mode enables HOLD/LOOP and lights LOOP/MARK");
+
+        // Tap & release Pad 1 -> Song 1 keeps playing & looping hands-free!
+        eng.pressPad(0, 120);
+        eng.releasePad(0);
+        runAudioBlocks(eng, 4096);
+        check(eng.getSequencer().isPlaying() && eng.getSequencer().getCurrentSongIndex() == 0,
+              "Playlist with HOLD/LOOP ON keeps Song 1 playing hands-free after pad release");
+
+        // Tap & release Pad 2 -> Immediately switches to Song 2 and keeps looping!
+        eng.pressPad(1, 120);
+        eng.releasePad(1);
+        runAudioBlocks(eng, 4096);
+        check(eng.getSequencer().isPlaying() && eng.getSequencer().getCurrentSongIndex() == 1,
+              "Playlist with HOLD/LOOP ON immediately switches to Song 2 on Pad 2 tap");
+
+        // Stop with SONG PLAY/STOP and exit Playlist
+        eng.pressButton("song_play");
+        eng.pressButton("playlist");
+        check(!eng.getSequencer().isPlaying() && eng.getSnapshot().mode == OperatingMode::Normal,
+              "SONG PLAY/STOP stops Playlist playback and PLAYLIST exits cleanly");
+    }
+
     std::cout << "\n=== Kutija K-77 Test Summary: " << gPassed << " passed, " << gFailed << " failed ===\n";
     return (gFailed == 0) ? 0 : 1;
 }
