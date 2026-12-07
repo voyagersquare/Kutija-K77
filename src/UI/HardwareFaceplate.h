@@ -91,7 +91,6 @@ private:
     bool        draggingKnob_     = false;
     bool        draggingEdit1_    = false;
     float       dragStartY_       = 0.0f;
-    float       lastDragY_        = 0.0f;
     float       dragStartVal_     = 0.0f;
     int         dragHoverPadIdx_  = -1;
 

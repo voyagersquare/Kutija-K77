@@ -34,9 +34,8 @@ public:
 
     void setEffectDial(int pos0to10);
     void setEdit1Wheel(float norm01);
-    void nudgeEdit1(float delta, bool fine = false);
+    void nudgeEdit1(float delta);
     void setEdit2Knob(float norm01);
-    void nudgeEdit2(float delta, bool fine = false);
     void setOutputKnob(float norm01);
     void setInputKnob(float norm01);
 
@@ -161,8 +160,6 @@ private:
     float outputLevel_      = 0.85f;
     float inputGain_        = 0.70f;
     float peakHold_         = 0.0f;
-    double edit1PadAccum_   = 0.0;
-    double edit2PadAccum_   = 0.0;
 
     // Recording / Resampling capture buffer (on audio thread)
     bool  recArmed_         = false;

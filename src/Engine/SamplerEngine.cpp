@@ -424,8 +424,6 @@ void SamplerEngine::pressPad(int padInBank0to7, uint8_t velocity) {
         // Pads 1..8 map directly to LEVEL, TUNING, START, OFFSET, END, PAN, REVERSE, TRIG/GATE!
         padFuncParam_ = static_cast<PadFunctionParam>(padInBank0to7);
         mode_ = OperatingMode::PadFunctionEdit;
-        edit1PadAccum_ = 0.0;
-        edit2PadAccum_ = 0.0;
         transientUntilSec_ = 0.0;
         return;
     }
@@ -1137,192 +1135,39 @@ void SamplerEngine::setEdit1Wheel(float norm01) {
     std::lock_guard<std::mutex> lock(mutex_);
     norm01 = std::clamp(norm01, 0.0f, 1.0f);
     effects_.setEdit1(norm01);
-}
 
-namespace {
-int consumeIntSteps(double& accum) {
-    const double eps = (accum >= 0.0) ? 1e-5 : -1e-5;
-    const int steps = static_cast<int>(std::trunc(accum + eps));
-    if (steps != 0) accum -= static_cast<double>(steps);
-    return steps;
-}
-} // namespace
-
-void SamplerEngine::nudgeEdit1(float delta, bool fine) {
-    std::lock_guard<std::mutex> lock(mutex_);
-    if (std::abs(delta) < 1e-7f) return;
-
-    const float nextVal = std::clamp(effects_.getEdit1() + delta, 0.0f, 1.0f);
-    effects_.setEdit1(nextVal);
-
-    if (mode_ != OperatingMode::PadFunctionEdit) return;
-
-    auto& p = pads_[static_cast<size_t>(selectedPad_)];
-    auto slot = memory_.getSlot(p.sampleIndex);
-    const int maxLen = (slot && slot->occupied) ? slot->numFrames() : 32000;
-    const double sr  = (slot && slot->occupied && slot->sampleRate > 0.0) ? slot->sampleRate : 32000.0;
-    // 1 normal arrow tap or wheel notch (delta = 0.01) = 1.0 unit; fine (delta = 0.002) = 0.2 units
-    const double units = static_cast<double>(delta) / 0.01;
-
-    switch (padFuncParam_) {
-        case PadFunctionParam::StartPoint: {
-            const int effEnd = (p.endSample <= 0 || p.endSample > maxLen) ? maxLen : p.endSample;
-            // Smooth medium-fine sweep (~0.4% of sample, capped at 40ms per normal step; ~5x finer with Shift)
-            const double stepFrames = std::clamp(static_cast<double>(maxLen) * 0.004, 16.0, sr * 0.040);
-            edit1PadAccum_ += units * stepFrames;
-            if (const int df = consumeIntSteps(edit1PadAccum_); df != 0) {
-                p.startSample = std::clamp(p.startSample + df, 0, std::max(0, effEnd - 16));
-            }
-            break;
+    // In PAD FUNCTION edit mode, EDIT 1 wheel smoothly edits parameter values (including Reverse & Trigger/Gate!)
+    if (mode_ == OperatingMode::PadFunctionEdit) {
+        auto& p = pads_[static_cast<size_t>(selectedPad_)];
+        auto slot = memory_.getSlot(p.sampleIndex);
+        const int maxLen = (slot && slot->occupied) ? slot->numFrames() : 32000;
+        switch (padFuncParam_) {
+            case PadFunctionParam::Level:       p.level = static_cast<int>(std::round(norm01 * 100.0f)); break;
+            case PadFunctionParam::Tuning:      p.tuningSemitones = static_cast<int>(std::round((norm01 - 0.5f) * 72.0f)); break;
+            case PadFunctionParam::StartPoint:  p.startSample = std::min(std::max(0, maxLen - 64), static_cast<int>(norm01 * maxLen)); break;
+            case PadFunctionParam::EndPoint:    p.endSample = std::max(p.startSample + 64, static_cast<int>(norm01 * maxLen)); break;
+            case PadFunctionParam::Panning:     p.pan = static_cast<int>(std::round((norm01 - 0.5f) * 30.0f)); break;
+            case PadFunctionParam::Reverse:     p.reverse = (norm01 >= 0.5f); break;
+            case PadFunctionParam::TriggerGate:
+                p.gateMode = (norm01 >= 0.5f);
+                for (auto& v : voices_) {
+                    if (v.active && v.padIndex == selectedPad_) v.gateMode = p.gateMode;
+                }
+                break;
+            case PadFunctionParam::SourceMix:   sourceMixLevel_ = static_cast<int>(std::round(norm01 * 100.0f)); break;
+            default: break;
         }
-        case PadFunctionParam::EndPoint: {
-            if (p.endSample <= 0 || p.endSample > maxLen) p.endSample = maxLen;
-            const double stepFrames = std::clamp(static_cast<double>(maxLen) * 0.004, 16.0, sr * 0.040);
-            edit1PadAccum_ += units * stepFrames;
-            if (const int df = consumeIntSteps(edit1PadAccum_); df != 0) {
-                p.endSample = std::clamp(p.endSample + df, std::min(maxLen, p.startSample + 16), maxLen);
-            }
-            break;
-        }
-        case PadFunctionParam::Offset: {
-            const double step = fine ? 4.0 : 16.0;
-            edit1PadAccum_ += units * step;
-            if (const int df = consumeIntSteps(edit1PadAccum_); df != 0) {
-                p.offsetSamples = std::clamp(p.offsetSamples + df, -2048, 2048);
-            }
-            break;
-        }
-        case PadFunctionParam::Level: {
-            edit1PadAccum_ += units * 2.0;
-            if (const int dv = consumeIntSteps(edit1PadAccum_); dv != 0) {
-                p.level = std::clamp(p.level + dv, 0, 100);
-            }
-            break;
-        }
-        case PadFunctionParam::Tuning: {
-            edit1PadAccum_ += units * 1.0;
-            if (const int dv = consumeIntSteps(edit1PadAccum_); dv != 0) {
-                p.tuningSemitones = std::clamp(p.tuningSemitones + dv, -36, 36);
-            }
-            break;
-        }
-        case PadFunctionParam::Panning: {
-            edit1PadAccum_ += units * 1.0;
-            if (const int dv = consumeIntSteps(edit1PadAccum_); dv != 0) {
-                p.pan = std::clamp(p.pan + dv, -15, 15);
-            }
-            break;
-        }
-        case PadFunctionParam::Reverse:
-            p.reverse = (delta > 0.0f);
-            break;
-        case PadFunctionParam::TriggerGate:
-            p.gateMode = (delta > 0.0f);
-            for (auto& v : voices_) {
-                if (v.active && v.padIndex == selectedPad_) v.gateMode = p.gateMode;
-            }
-            break;
-        case PadFunctionParam::SourceMix: {
-            edit1PadAccum_ += units * 2.0;
-            if (const int dv = consumeIntSteps(edit1PadAccum_); dv != 0) {
-                sourceMixLevel_ = std::clamp(sourceMixLevel_ + dv, 0, 100);
-            }
-            break;
-        }
-        default: break;
+        transientUntilSec_ = 0.0;
     }
-    transientUntilSec_ = 0.0;
+}
+
+void SamplerEngine::nudgeEdit1(float delta) {
+    setEdit1Wheel(effects_.getEdit1() + delta);
 }
 
 void SamplerEngine::setEdit2Knob(float norm01) {
     std::lock_guard<std::mutex> lock(mutex_);
     effects_.setEdit2(std::clamp(norm01, 0.0f, 1.0f));
-}
-
-void SamplerEngine::nudgeEdit2(float delta, bool fine) {
-    std::lock_guard<std::mutex> lock(mutex_);
-    if (std::abs(delta) < 1e-7f) return;
-
-    const float nextVal = std::clamp(effects_.getEdit2() + delta, 0.0f, 1.0f);
-    effects_.setEdit2(nextVal);
-
-    if (mode_ != OperatingMode::PadFunctionEdit) return;
-
-    auto& p = pads_[static_cast<size_t>(selectedPad_)];
-    auto slot = memory_.getSlot(p.sampleIndex);
-    const int maxLen = (slot && slot->occupied) ? slot->numFrames() : 32000;
-    const double sr  = (slot && slot->occupied && slot->sampleRate > 0.0) ? slot->sampleRate : 32000.0;
-    const double units = static_cast<double>(delta) / 0.01;
-
-    switch (padFuncParam_) {
-        case PadFunctionParam::StartPoint: {
-            const int effEnd = (p.endSample <= 0 || p.endSample > maxLen) ? maxLen : p.endSample;
-            // Ultra-fine micro-trim: ~1.0 ms per normal step (~32 frames @ 32kHz), ~0.2 ms with Shift!
-            const double microFrames = std::max(8.0, sr * 0.001);
-            edit2PadAccum_ += units * microFrames;
-            if (const int df = consumeIntSteps(edit2PadAccum_); df != 0) {
-                p.startSample = std::clamp(p.startSample + df, 0, std::max(0, effEnd - 16));
-            }
-            break;
-        }
-        case PadFunctionParam::EndPoint: {
-            if (p.endSample <= 0 || p.endSample > maxLen) p.endSample = maxLen;
-            const double microFrames = std::max(8.0, sr * 0.001);
-            edit2PadAccum_ += units * microFrames;
-            if (const int df = consumeIntSteps(edit2PadAccum_); df != 0) {
-                p.endSample = std::clamp(p.endSample + df, std::min(maxLen, p.startSample + 16), maxLen);
-            }
-            break;
-        }
-        case PadFunctionParam::Offset: {
-            const double step = fine ? 1.0 : 2.0;
-            edit2PadAccum_ += units * step;
-            if (const int df = consumeIntSteps(edit2PadAccum_); df != 0) {
-                p.offsetSamples = std::clamp(p.offsetSamples + df, -2048, 2048);
-            }
-            break;
-        }
-        case PadFunctionParam::Tuning: {
-            // EDIT 2 controls ultra-fine tuning in cents (-50..+50)
-            edit2PadAccum_ += units * (fine ? 0.5 : 1.0);
-            if (const int dv = consumeIntSteps(edit2PadAccum_); dv != 0) {
-                p.tuningCents = std::clamp(p.tuningCents + dv, -50, 50);
-            }
-            break;
-        }
-        case PadFunctionParam::Level: {
-            edit2PadAccum_ += units * 1.0;
-            if (const int dv = consumeIntSteps(edit2PadAccum_); dv != 0) {
-                p.level = std::clamp(p.level + dv, 0, 100);
-            }
-            break;
-        }
-        case PadFunctionParam::Panning: {
-            edit2PadAccum_ += units * 1.0;
-            if (const int dv = consumeIntSteps(edit2PadAccum_); dv != 0) {
-                p.pan = std::clamp(p.pan + dv, -15, 15);
-            }
-            break;
-        }
-        case PadFunctionParam::Reverse:
-            p.reverse = (delta > 0.0f);
-            break;
-        case PadFunctionParam::TriggerGate:
-            p.gateMode = (delta > 0.0f);
-            for (auto& v : voices_) {
-                if (v.active && v.padIndex == selectedPad_) v.gateMode = p.gateMode;
-            }
-            break;
-        case PadFunctionParam::SourceMix: {
-            edit2PadAccum_ += units * 1.0;
-            if (const int dv = consumeIntSteps(edit2PadAccum_); dv != 0) {
-                sourceMixLevel_ = std::clamp(sourceMixLevel_ + dv, 0, 100);
-            }
-            break;
-        }
-        default: break;
-    }
-    transientUntilSec_ = 0.0;
 }
 
 void SamplerEngine::setOutputKnob(float norm01) {
@@ -1768,7 +1613,7 @@ std::string SamplerEngine::buildStatusHintUnlocked() const {
             std::ostringstream oss;
             oss << prefix << "START: " << std::fixed << std::setprecision(1)
                 << (p.startSample * 1000.0 / sr) << " ms (" << p.startSample << "/" << maxLen
-                << " smp)  |  EDIT 1: Move  ·  EDIT 2: Ultra-Fine (Shift = Micro)";
+                << " smp)  |  EDIT 1 or +/- (SPECIAL +/- coarse)";
             return oss.str();
         }
         if (padFuncParam_ == PadFunctionParam::EndPoint) {
@@ -1776,29 +1621,28 @@ std::string SamplerEngine::buildStatusHintUnlocked() const {
             std::ostringstream oss;
             oss << prefix << "END: " << std::fixed << std::setprecision(1)
                 << (effEnd * 1000.0 / sr) << " ms (Len: " << (lenSmp * 1000.0 / sr)
-                << " ms)  |  EDIT 1: Move  ·  EDIT 2: Ultra-Fine (Shift = Micro)";
+                << " ms)  |  EDIT 1 or +/- (SPECIAL +/- coarse)";
             return oss.str();
         }
         if (padFuncParam_ == PadFunctionParam::Offset) {
             std::ostringstream oss;
             oss << prefix << "OFFSET: " << p.offsetSamples << " smp ("
                 << std::fixed << std::setprecision(2) << (p.offsetSamples * 1000.0 / sr)
-                << " ms)  |  EDIT 1 / EDIT 2 / +/-";
+                << " ms)  |  +/-";
             return oss.str();
         }
         if (padFuncParam_ == PadFunctionParam::Tuning) {
             std::ostringstream oss;
             oss << prefix << "TUNING: " << (p.tuningSemitones >= 0 ? "+" : "") << p.tuningSemitones
-                << " st  " << (p.tuningCents >= 0 ? "+" : "") << p.tuningCents
-                << " ct  |  EDIT 1: Semitones  ·  EDIT 2: Fine Cents";
+                << " st  |  EDIT 1 or +/-";
             return oss.str();
         }
         if (padFuncParam_ == PadFunctionParam::TriggerGate) {
             return prefix + "TRIGGER/GATE: " + (p.gateMode ? "GATE (plays while held)" : "TRIGGER (one-shot)") +
-                   "  |  +/- or EDIT 1/2 to switch";
+                   "  |  +/- or EDIT 1 to switch";
         }
         if (padFuncParam_ == PadFunctionParam::Reverse) {
-            return prefix + "REVERSE: " + (p.reverse ? "ON" : "OFF") + "  |  +/- or EDIT 1/2 to switch";
+            return prefix + "REVERSE: " + (p.reverse ? "ON" : "OFF") + "  |  +/- or EDIT 1 to switch";
         }
     }
 

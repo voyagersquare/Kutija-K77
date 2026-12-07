@@ -565,7 +565,6 @@ void HardwareFaceplate::mouseDown(const juce::MouseEvent& e) {
         activeControlId_ = knobId;
         draggingKnob_ = true;
         dragStartY_ = e.position.y;
-        lastDragY_  = e.position.y;
         if (knobId == "effect_selector") {
             // Direct click angle jump OR drag!
             for (const auto& k : knobs_) {
@@ -595,7 +594,6 @@ void HardwareFaceplate::mouseDown(const juce::MouseEvent& e) {
     if (hitTestEdit1(norm)) {
         draggingEdit1_ = true;
         dragStartY_ = e.position.y;
-        lastDragY_  = e.position.y;
         dragStartVal_ = snap_.edit1Value;
         return;
     }
@@ -653,31 +651,21 @@ void HardwareFaceplate::mouseDown(const juce::MouseEvent& e) {
 
 void HardwareFaceplate::mouseDrag(const juce::MouseEvent& e) {
     if (e.mods.isRightButtonDown()) return;
-    const float dyTotal = dragStartY_ - e.position.y;
-    const float dyStep  = lastDragY_ - e.position.y;
-    lastDragY_ = e.position.y;
-    const bool fine = e.mods.isShiftDown();
-
+    const float dy = dragStartY_ - e.position.y;
     if (draggingKnob_) {
         if (activeControlId_ == "effect_selector") {
-            const int idx = std::clamp(static_cast<int>(std::round(dragStartVal_ + dyTotal / 22.0f)), 0, kNumEffectsPerBank - 1);
+            const int idx = std::clamp(static_cast<int>(std::round(dragStartVal_ + dy / 22.0f)), 0, kNumEffectsPerBank - 1);
             engine_.setEffectDial(idx);
-        } else if (activeControlId_ == "edit2") {
-            // Smooth fine-precision relative drag (Shift = micro-trim)
-            const float denom = fine ? 1400.0f : 360.0f;
-            engine_.nudgeEdit2(dyStep / denom, fine);
         } else {
-            const float denom = fine ? 600.0f : 180.0f;
-            const float val = std::clamp(dragStartVal_ + dyTotal / denom, 0.0f, 1.0f);
+            const float val = std::clamp(dragStartVal_ + dy / 140.0f, 0.0f, 1.0f);
+            if (activeControlId_ == "edit2")  engine_.setEdit2Knob(val);
             if (activeControlId_ == "output") engine_.setOutputKnob(val);
             if (activeControlId_ == "input")  engine_.setInputKnob(val);
         }
         return;
     }
     if (draggingEdit1_) {
-        // Smooth fine-precision relative drag (Shift = micro-trim)
-        const float denom = fine ? 1400.0f : 360.0f;
-        engine_.nudgeEdit1(dyStep / denom, fine);
+        engine_.setEdit1Wheel(std::clamp(dragStartVal_ + dy / 150.0f, 0.0f, 1.0f));
     }
 }
 
@@ -714,20 +702,18 @@ void HardwareFaceplate::mouseDoubleClick(const juce::MouseEvent& e) {
 
 void HardwareFaceplate::mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) {
     const auto norm = toNorm(e.position);
-    const float dir = (wheel.deltaY >= 0.0f) ? 1.0f : -1.0f;
-    const bool fine = e.mods.isShiftDown();
-    const float editStep = fine ? 0.002f : 0.01f;
+    const float delta = (wheel.deltaY >= 0.0f) ? 1.0f : -1.0f;
     const auto knobId = hitTestKnob(norm);
     if (knobId == "effect_selector") {
-        engine_.setEffectDial((snap_.effectDialIndex + (dir > 0 ? 1 : -1) + kNumEffectsPerBank) % kNumEffectsPerBank);
+        engine_.setEffectDial((snap_.effectDialIndex + (delta > 0 ? 1 : -1) + kNumEffectsPerBank) % kNumEffectsPerBank);
     } else if (knobId == "edit2") {
-        engine_.nudgeEdit2(dir * editStep, fine);
+        engine_.setEdit2Knob(snap_.edit2Value + delta * 0.04f);
     } else if (knobId == "output") {
-        engine_.setOutputKnob(snap_.outputLevel + dir * (fine ? 0.005f : 0.02f));
+        engine_.setOutputKnob(snap_.outputLevel + delta * 0.04f);
     } else if (knobId == "input") {
-        engine_.setInputKnob(snap_.inputGain + dir * (fine ? 0.005f : 0.02f));
+        engine_.setInputKnob(snap_.inputGain + delta * 0.04f);
     } else if (hitTestEdit1(norm)) {
-        engine_.nudgeEdit1(dir * editStep, fine);
+        engine_.nudgeEdit1(delta * 0.04f);
     }
 }
 
@@ -756,14 +742,14 @@ bool HardwareFaceplate::keyPressed(const juce::KeyPress& key) {
         return true;
     }
 
-    // EDIT 1 wheel (Up / Down arrows: fine 1% step; Shift = ultra-fine 0.2% micro step)
-    const float editStep = shift ? 0.002f : 0.01f;
-    if (code == juce::KeyPress::upKey)    { engine_.nudgeEdit1(+editStep, shift); return true; }
-    if (code == juce::KeyPress::downKey)  { engine_.nudgeEdit1(-editStep, shift); return true; }
+    // EDIT 1 wheel (Up / Down arrows, Shift = fine 1% step)
+    const float editStep = shift ? 0.01f : 0.05f;
+    if (code == juce::KeyPress::upKey)    { engine_.nudgeEdit1(+editStep); return true; }
+    if (code == juce::KeyPress::downKey)  { engine_.nudgeEdit1(-editStep); return true; }
 
-    // EDIT 2 knob (Left / Right arrows: fine 1% step / ultra-fine Start-End trim; Shift = micro step)
-    if (code == juce::KeyPress::rightKey) { engine_.nudgeEdit2(+editStep, shift); return true; }
-    if (code == juce::KeyPress::leftKey)  { engine_.nudgeEdit2(-editStep, shift); return true; }
+    // EDIT 2 knob (Left / Right arrows, Shift = fine 1% step)
+    if (code == juce::KeyPress::rightKey) { engine_.setEdit2Knob(snap_.edit2Value + editStep); return true; }
+    if (code == juce::KeyPress::leftKey)  { engine_.setEdit2Knob(snap_.edit2Value - editStep); return true; }
 
     // EFFECT 11-position dial (PageUp/PageDown or ',' / '.')
     if (code == juce::KeyPress::pageUpKey || ch == '.') {
