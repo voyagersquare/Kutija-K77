@@ -49,12 +49,12 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         shell: pwsh
         run: |
-          $tag = if ("${{ github.ref }}".StartsWith("refs/tags/")) { "${{ github.ref_name }}" } else { "v1.4.0" }
+          $tag = if ("${{ github.ref }}".StartsWith("refs/tags/")) { "${{ github.ref_name }}" } else { "v1.5.0" }
           gh release view $tag 2>$null
           if ($LASTEXITCODE -eq 0) {
             gh release upload $tag dist/KutijaK77.exe dist/KutijaK77-Windows-x64.zip --clobber
           } else {
             gh release create $tag dist/KutijaK77.exe dist/KutijaK77-Windows-x64.zip `
-              --title "Kutija K-77 $tag (GATE Mode + Red RECORD LED + Sample Buffer + Bank/PAD ASSIGN)" `
-              --notes "Samostalni Windows x64 program **Kutija K-77 $tag**: autentičan **GATE** mod (PAD FUNCTION → Pad 8 → +/- ili EDIT 1), crvena LED lampica iznad **RECORD** (treperi u Standby modu s prikazom SMPL 1/2/3, stalno svijetli dok snima s prikazom rECord i duljinom prema odabranoj GRADE kvaliteti), **Sample Buffer** preslušavanje s **PLAY/STOP** i listanje s **+/-**, dodjela na odabranu Banku + PAD (2× **PAD ASSIGN** → željeni PAD ili automatski po redu PAD 1, PAD 2...)."
+              --title "Kutija K-77 $tag (Ultra-Fine EDIT 1 & EDIT 2 Start/End Point Precision)" `
+              --notes "Samostalni Windows x64 program **Kutija K-77 $tag**: znatno finiji i precizniji koraci za **EDIT 1** i **EDIT 2** (miš, kotačić miša i strelice ↑/↓, ←/→ + Shift za mikro-korak), inkrementalno pomicanje bez skakanja za **START POINT** i **END POINT** (**EDIT 1** = glatki pomak, **EDIT 2** = ultra-fino trimanje ~1 ms / par samplova, **Shift** = sub-milisekundna preciznost) uz prikaz milisekundi i samplova uživo, plus fino ugađanje centi u **TUNING** modu."
           }

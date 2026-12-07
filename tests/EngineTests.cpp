@@ -312,6 +312,51 @@ int main() {
               "Auto PAD ASSIGN places sample sequentially on next free pad in selected Bank");
     }
 
+    // 13. Test Fine Precision EDIT 1 & Ultra-Fine EDIT 2 for Start/End Point & Tuning Cents
+    {
+        eng.resetFactoryDemo();
+        eng.pressButton("bank_2");
+        eng.pressPad(3, 118); // Bank 2 Pad 4 = BRK_120 loop (global idx 11)
+        const int origEnd = eng.getPadParams(11).endSample;
+        eng.setEdit1Wheel(0.75f); // Simulate unrelated prior FX wheel position
+
+        // Enter PAD FUNCTION -> Pad 3 (START POINT)
+        eng.pressButton("func_pad");
+        eng.pressPad(2, 118); // Pad 3 = StartPoint
+
+        // Nudging EDIT 1 by 1 fine step (+0.01) must move incrementally from 0 (NOT jump to 75%!)
+        eng.nudgeEdit1(+0.01f, false);
+        const int afterEdit1 = eng.getPadParams(11).startSample;
+        check(afterEdit1 > 0 && afterEdit1 < origEnd / 10,
+              "EDIT 1 moves Start Point smoothly and incrementally without jumping");
+
+        // Nudging EDIT 2 by 1 step (+0.01) performs ultra-fine ~1ms micro-trim (~32 frames @ 32kHz)
+        eng.nudgeEdit2(+0.01f, false);
+        const int afterEdit2 = eng.getPadParams(11).startSample;
+        const int edit2Delta = afterEdit2 - afterEdit1;
+        check(edit2Delta > 0 && edit2Delta <= 48,
+              "EDIT 2 micro-trims Start Point in ultra-fine (~1ms) steps");
+
+        // Enter PAD FUNCTION -> Pad 5 (END POINT) and micro-trim backward with EDIT 2
+        eng.pressButton("func_pad"); // Exit current edit
+        eng.pressButton("func_pad"); // Enter select
+        eng.pressPad(4, 118);        // Pad 5 = EndPoint
+        eng.nudgeEdit2(-0.01f, false);
+        const int trimmedEnd = eng.getPadParams(11).endSample;
+        check(trimmedEnd < origEnd && (origEnd - trimmedEnd) <= 48,
+              "EDIT 2 micro-trims End Point cleanly in ultra-fine steps");
+
+        // Enter PAD FUNCTION -> Pad 2 (TUNING) and verify EDIT 2 adjusts fine cents
+        eng.pressButton("func_pad");
+        eng.pressButton("func_pad");
+        eng.pressPad(1, 118); // Pad 2 = Tuning
+        eng.nudgeEdit2(+0.01f, false);
+        eng.nudgeEdit2(+0.01f, false);
+        check(eng.getPadParams(11).tuningCents == 2,
+              "EDIT 2 adjusts fine tuning cents in PAD FUNCTION -> TUNING");
+        eng.pressButton("exit");
+    }
+
     std::cout << "\n=== Kutija K-77 Test Summary: " << gPassed << " passed, " << gFailed << " failed ===\n";
     return (gFailed == 0) ? 0 : 1;
 }
