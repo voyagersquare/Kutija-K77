@@ -357,6 +357,40 @@ int main() {
         eng.pressButton("exit");
     }
 
+    // 14. Test DELETE Held + PAD Sequencer Note Erasing (Stopped per-pad & Real-time playback sweep)
+    {
+        eng.resetFactoryDemo();
+        auto& song = eng.getSequencer().getSong(0);
+        auto countPad = [&](int padIdx) {
+            int c = 0;
+            for (const auto& ev : song.events) if (ev.padIndex == padIdx) ++c;
+            return c;
+        };
+
+        const int kickBefore  = countPad(0);
+        const int snareBefore = countPad(1);
+        const int hatBefore   = countPad(2);
+
+        // Stopped: Hold DELETE + press Pad 2 (Snare) -> erases only Snare notes, keeps Kick & Hat!
+        eng.pressButton("delete");
+        eng.pressPad(1, 118); // Pad 2 = Snare (index 1)
+        eng.releasePad(1);
+        eng.releaseButton("delete");
+        check(snareBefore > 0 && countPad(1) == 0 && countPad(0) == kickBefore && countPad(2) == hatBefore,
+              "Holding DELETE + PAD (stopped) erases only that pad's notes from Song");
+
+        // Real-time playback: Hold DELETE + hold Pad 3 (Hi-Hat) while Song plays -> erases Hi-Hat notes under playhead!
+        eng.pressButton("song_play"); // Start Song 1 playback
+        eng.pressButton("delete");    // Latch DELETE
+        eng.pressPad(2, 118);         // Hold Pad 3 (Hi-Hat, index 2)
+        runAudioBlocks(eng, 44100);   // Play ~1 second while erasing Hi-Hat
+        eng.releasePad(2);
+        eng.releaseButton("delete");
+        eng.pressButton("song_play"); // Stop playback
+        check(countPad(2) < hatBefore && countPad(0) == kickBefore,
+              "Holding DELETE + PAD during Song playback erases wrong notes in real time without touching other pads");
+    }
+
     std::cout << "\n=== Kutija K-77 Test Summary: " << gPassed << " passed, " << gFailed << " failed ===\n";
     return (gFailed == 0) ? 0 : 1;
 }

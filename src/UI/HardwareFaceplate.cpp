@@ -370,16 +370,38 @@ void HardwareFaceplate::paint(juce::Graphics& g) {
             }
         }
 
-        if (playing || pressed || dropHover || selected) {
+        bool padLatchedCheck = false;
+        if (p.id.rfind("pad_", 0) == 0) {
+            padLatchedCheck = latchedPads_[static_cast<size_t>(std::stoi(p.id.substr(4)) - 1)];
+        } else if (p.id == "source") {
+            padLatchedCheck = latchedSource_;
+        }
+
+        if (playing || pressed || dropHover || selected || padLatchedCheck) {
             juce::Graphics::ScopedSaveState ss(g);
             g.addTransform(juce::AffineTransform::rotation(-p.angleDeg * kDegToRad, px, py));
             juce::Rectangle<float> r(px - pw * 0.5f, py - ph * 0.5f, pw, ph);
+
+            bool padLatched = false;
+            if (p.id.rfind("pad_", 0) == 0) {
+                padLatched = latchedPads_[static_cast<size_t>(std::stoi(p.id.substr(4)) - 1)];
+            } else if (p.id == "source") {
+                padLatched = latchedSource_;
+            }
 
             if (dropHover) {
                 g.setColour(juce::Colour::fromRGBA(246, 130, 32, 90));
                 g.fillRoundedRectangle(r, 9.0f);
                 g.setColour(juce::Colour::fromRGB(255, 165, 60));
                 g.drawRoundedRectangle(r, 9.0f, 2.4f);
+            } else if (padLatched) {
+                g.setColour(juce::Colour::fromRGBA(0, 225, 255, 58));
+                g.fillRoundedRectangle(r, 8.0f);
+                g.setColour(juce::Colour::fromRGB(80, 238, 255));
+                g.drawRoundedRectangle(r.reduced(0.8f), 8.0f, 2.2f);
+                g.setFont(juce::FontOptions(9.5f, juce::Font::bold));
+                g.setColour(juce::Colour::fromRGB(160, 250, 255));
+                g.drawText("HOLD", r.withTrimmedTop(2.0f).withHeight(12.0f), juce::Justification::centredTop, false);
             } else if (pressed || playing) {
                 g.setColour(juce::Colour::fromRGBA(255, 95, 36, pressed ? 68 : 42));
                 g.fillRoundedRectangle(r, 8.0f);
@@ -417,7 +439,7 @@ void HardwareFaceplate::paint(juce::Graphics& g) {
         }
     }
 
-    // 8. Active highlight rings for toggleable mode buttons (RECORD, RE-SAMPLE, PAD ASSIGN, PLAY/STOP, PAD/SONG FUNC, EFFECT SYNC)
+    // 8. Active highlight rings for toggleable & right-click HELD (latched) buttons
     const bool blinkOn = ((juce::Time::getMillisecondCounter() / 200) % 2) == 0;
     for (const auto& b : buttons_) {
         bool litBtn = false;
@@ -428,26 +450,114 @@ void HardwareFaceplate::paint(juce::Graphics& g) {
         if (b.id == "func_pad")    litBtn = snap_.leds.padFuncLed;
         if (b.id == "func_song")   litBtn = snap_.leds.songFuncLed;
         if (b.id == "effect_sync") litBtn = snap_.leds.effectSync;
-        const bool held = (!activeControlId_.empty() && activeControlId_ == b.id);
-        if (litBtn || held) {
+        const bool held    = (!activeControlId_.empty() && activeControlId_ == b.id);
+        const bool latched = isButtonLatched(b.id);
+        if (litBtn || held || latched) {
             const float bx = fp.getX() + (b.cx - b.w * 0.5f) * fp.getWidth();
             const float by = fp.getY() + (b.cy - b.h * 0.5f) * fp.getHeight();
             const float bw = b.w * fp.getWidth();
             const float bh = b.h * fp.getHeight();
-            g.setColour(held ? juce::Colour::fromRGBA(255, 255, 255, 52)
-                             : juce::Colour::fromRGBA(255, 110, 32, 75));
-            g.fillRoundedRectangle(bx, by, bw, bh, bh * 0.42f);
-            g.setColour(juce::Colour::fromRGBA(255, 145, 55, 210));
-            g.drawRoundedRectangle(bx, by, bw, bh, bh * 0.42f, 1.6f);
+            if (latched) {
+                g.setColour(juce::Colour::fromRGBA(0, 225, 255, 76));
+                g.fillRoundedRectangle(bx, by, bw, bh, bh * 0.42f);
+                g.setColour(juce::Colour::fromRGB(90, 240, 255));
+                g.drawRoundedRectangle(bx, by, bw, bh, bh * 0.42f, 2.1f);
+
+                // Crisp mini "HOLD" badge directly on the latched button
+                const float pillW = std::max(30.0f, bw * 0.72f);
+                const float pillH = 11.5f;
+                const juce::Rectangle<float> pill(bx + (bw - pillW) * 0.5f, by - pillH - 1.5f, pillW, pillH);
+                g.setColour(juce::Colour::fromRGBA(8, 22, 28, 220));
+                g.fillRoundedRectangle(pill, 4.0f);
+                g.setColour(juce::Colour::fromRGB(80, 238, 255));
+                g.drawRoundedRectangle(pill, 4.0f, 1.0f);
+                g.setFont(juce::FontOptions(8.5f, juce::Font::bold));
+                g.drawText("HOLD", pill, juce::Justification::centred, false);
+            } else {
+                g.setColour(held ? juce::Colour::fromRGBA(255, 255, 255, 52)
+                                 : juce::Colour::fromRGBA(255, 110, 32, 75));
+                g.fillRoundedRectangle(bx, by, bw, bh, bh * 0.42f);
+                g.setColour(juce::Colour::fromRGBA(255, 145, 55, 210));
+                g.drawRoundedRectangle(bx, by, bw, bh, bh * 0.42f, 1.6f);
+            }
         }
     }
 }
 
 void HardwareFaceplate::resized() {}
 
+bool HardwareFaceplate::isButtonLatched(const std::string& id) const {
+    return std::find(latchedButtons_.begin(), latchedButtons_.end(), id) != latchedButtons_.end();
+}
+
+void HardwareFaceplate::releaseAllLatched() {
+    auto btns = latchedButtons_;
+    latchedButtons_.clear();
+    for (const auto& id : btns) {
+        engine_.releaseButton(id);
+    }
+    for (int i = 0; i < 8; ++i) {
+        if (latchedPads_[static_cast<size_t>(i)]) {
+            latchedPads_[static_cast<size_t>(i)] = false;
+            engine_.releasePad(i);
+        }
+    }
+    if (latchedSource_) {
+        latchedSource_ = false;
+        engine_.releaseSourcePad();
+    }
+}
+
 void HardwareFaceplate::mouseDown(const juce::MouseEvent& e) {
     grabKeyboardFocus();
     const auto norm = toNorm(e.position);
+    const bool isRightClick = e.mods.isRightButtonDown();
+
+    // Right-click on any Button or Pad toggles a continuous HOLD / LATCH for 2-button combos!
+    if (isRightClick) {
+        const auto btnId = hitTestButton(norm);
+        if (!btnId.empty()) {
+            if (isButtonLatched(btnId)) {
+                latchedButtons_.erase(std::remove(latchedButtons_.begin(), latchedButtons_.end(), btnId),
+                                      latchedButtons_.end());
+                engine_.releaseButton(btnId);
+            } else {
+                latchedButtons_.push_back(btnId);
+                engine_.pressButton(btnId);
+            }
+            repaint();
+            return;
+        }
+
+        const int pIdx = hitTestPad(norm);
+        if (pIdx >= 0) {
+            const auto& p = pads_[static_cast<size_t>(pIdx)];
+            if (p.id.rfind("pad_", 0) == 0) {
+                const int padNum0 = std::stoi(p.id.substr(4)) - 1;
+                auto& latched = latchedPads_[static_cast<size_t>(padNum0)];
+                if (latched) {
+                    latched = false;
+                    engine_.releasePad(padNum0);
+                } else {
+                    latched = true;
+                    engine_.pressPad(padNum0, 118);
+                }
+            } else if (p.id == "source") {
+                if (latchedSource_) {
+                    latchedSource_ = false;
+                    engine_.releaseSourcePad();
+                } else {
+                    latchedSource_ = true;
+                    engine_.pressSourcePad();
+                }
+            } else if (p.id == "loop_mark") {
+                engine_.pressLoopMark();
+            }
+            repaint();
+            return;
+        }
+        return;
+    }
 
     // 1. Check Knobs
     const auto knobId = hitTestKnob(norm);
@@ -493,8 +603,24 @@ void HardwareFaceplate::mouseDown(const juce::MouseEvent& e) {
     // 3. Check Pads (1..8, SOURCE, LOOP/MARK)
     const int pIdx = hitTestPad(norm);
     if (pIdx >= 0) {
-        activePadIdx_ = pIdx;
         const auto& p = pads_[static_cast<size_t>(pIdx)];
+        // Left-clicking a right-click-latched pad releases its latch cleanly
+        if (p.id.rfind("pad_", 0) == 0) {
+            const int padNum0 = std::stoi(p.id.substr(4)) - 1;
+            if (latchedPads_[static_cast<size_t>(padNum0)]) {
+                latchedPads_[static_cast<size_t>(padNum0)] = false;
+                engine_.releasePad(padNum0);
+                repaint();
+                return;
+            }
+        } else if (p.id == "source" && latchedSource_) {
+            latchedSource_ = false;
+            engine_.releaseSourcePad();
+            repaint();
+            return;
+        }
+
+        activePadIdx_ = pIdx;
         // Velocity-sensitive vertical strike position on pad (bottom = louder, top = softer)
         const float relY = std::clamp((norm.y - (p.cy - p.h * 0.5f)) / std::max(0.001f, p.h), 0.0f, 1.0f);
         const uint8_t vel = static_cast<uint8_t>(std::clamp(static_cast<int>(78 + relY * 49), 40, 127));
@@ -508,6 +634,17 @@ void HardwareFaceplate::mouseDown(const juce::MouseEvent& e) {
     // 4. Check Buttons
     const auto btnId = hitTestButton(norm);
     if (!btnId.empty()) {
+        // Left-clicking an already-latched button releases it cleanly
+        if (isButtonLatched(btnId)) {
+            latchedButtons_.erase(std::remove(latchedButtons_.begin(), latchedButtons_.end(), btnId),
+                                  latchedButtons_.end());
+            engine_.releaseButton(btnId);
+            repaint();
+            return;
+        }
+        if (btnId == "exit") {
+            releaseAllLatched();
+        }
         activeControlId_ = btnId;
         engine_.pressButton(btnId);
         repaint();
@@ -515,6 +652,7 @@ void HardwareFaceplate::mouseDown(const juce::MouseEvent& e) {
 }
 
 void HardwareFaceplate::mouseDrag(const juce::MouseEvent& e) {
+    if (e.mods.isRightButtonDown()) return;
     const float dyTotal = dragStartY_ - e.position.y;
     const float dyStep  = lastDragY_ - e.position.y;
     lastDragY_ = e.position.y;
@@ -546,11 +684,17 @@ void HardwareFaceplate::mouseDrag(const juce::MouseEvent& e) {
 void HardwareFaceplate::mouseUp(const juce::MouseEvent&) {
     if (activePadIdx_ >= 0) {
         const auto& p = pads_[static_cast<size_t>(activePadIdx_)];
-        if (p.id == "source") engine_.releaseSourcePad();
-        else if (p.id.rfind("pad_", 0) == 0) engine_.releasePad(std::stoi(p.id.substr(4)) - 1);
+        if (p.id == "source" && !latchedSource_) {
+            engine_.releaseSourcePad();
+        } else if (p.id.rfind("pad_", 0) == 0) {
+            const int padNum0 = std::stoi(p.id.substr(4)) - 1;
+            if (!latchedPads_[static_cast<size_t>(padNum0)]) {
+                engine_.releasePad(padNum0);
+            }
+        }
         activePadIdx_ = -1;
     }
-    if (!activeControlId_.empty() && !draggingKnob_) {
+    if (!activeControlId_.empty() && !draggingKnob_ && !isButtonLatched(activeControlId_)) {
         engine_.releaseButton(activeControlId_);
     }
     activeControlId_.clear();
@@ -685,7 +829,7 @@ bool HardwareFaceplate::keyPressed(const juce::KeyPress& key) {
     if (ch == 'b') { engine_.pressButton("playlist");  return true; }
     if (code == juce::KeyPress::spaceKey)  { engine_.pressButton("song_play"); return true; }
     if (code == juce::KeyPress::returnKey) { engine_.pressButton("song_rec");  return true; }
-    if (code == juce::KeyPress::escapeKey) { engine_.pressButton("exit");      return true; }
+    if (code == juce::KeyPress::escapeKey) { releaseAllLatched(); engine_.pressButton("exit"); repaint(); return true; }
     return false;
 }
 

@@ -95,6 +95,13 @@ private:
     float       dragStartVal_     = 0.0f;
     int         dragHoverPadIdx_  = -1;
 
+    // Right-click latch / hold state (emulates holding a button or pad continuously for 2-button combos)
+    std::vector<std::string> latchedButtons_;
+    std::array<bool, 8>      latchedPads_{};
+    bool                     latchedSource_ = false;
+    bool isButtonLatched(const std::string& id) const;
+    void releaseAllLatched();
+
     // Keyboard held key tracking (for GATE pads, SOURCE pad, and SPECIAL modifier)
     std::array<bool, 8> keyPadHeld_{};
     bool keySourceHeld_  = false;

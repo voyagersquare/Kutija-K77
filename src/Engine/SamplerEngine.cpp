@@ -467,6 +467,28 @@ void SamplerEngine::pressPad(int padInBank0to7, uint8_t velocity) {
         return;
     }
 
+    if (deleteHeld_) {
+        selectedPad_ = globalIdx;
+        if (sequencer_.isPlaying()) {
+            // Real-time note erase: erase any wrong notes near current playhead AND sweep while held!
+            const int erasedNow = sequencer_.erasePadEventsNearCurrentTick(globalIdx, kPpqn / 4);
+            sequencer_.setRealtimeErasePad(globalIdx, true);
+            setTransientDisplay("dEL-P" + std::to_string(padInBank0to7 + 1),
+                                "Real-time Erasing Bank " + std::to_string(currentBank_ + 1) +
+                                " Pad " + std::to_string(padInBank0to7 + 1) +
+                                (erasedNow > 0 ? (" (" + std::to_string(erasedNow) + " erased)") : " while held"), 1.2);
+        } else {
+            // Stopped: DELETE + PAD erases all notes of this specific Pad from the current Song!
+            const int erased = sequencer_.eraseAllPadEventsInCurrentSong(globalIdx);
+            mode_ = OperatingMode::Normal;
+            setTransientDisplay("dEL-P" + std::to_string(padInBank0to7 + 1),
+                                "Erased " + std::to_string(erased) + " note(s) for Bank " +
+                                std::to_string(currentBank_ + 1) + " Pad " + std::to_string(padInBank0to7 + 1) +
+                                " from Song " + std::to_string(sequencer_.getCurrentSongIndex() + 1), 1.8);
+        }
+        return;
+    }
+
     selectedPad_ = globalIdx;
     triggerPadInternal(globalIdx, velocity, false);
 }
@@ -475,6 +497,7 @@ void SamplerEngine::releasePad(int padInBank0to7) {
     std::lock_guard<std::mutex> lock(mutex_);
     padInBank0to7 = std::clamp(padInBank0to7, 0, kPadsPerBank - 1);
     const int globalIdx = currentBank_ * kPadsPerBank + padInBank0to7;
+    sequencer_.setRealtimeErasePad(globalIdx, false);
     releasePadInternal(globalIdx, false);
 }
 
@@ -808,14 +831,19 @@ void SamplerEngine::pressButton(const std::string& id) {
         return;
     }
     if (id == "delete") {
-        if (specialHeld_ || mode_ == OperatingMode::DeleteSongConfirm) {
+        deleteHeld_ = true;
+        if (sequencer_.isPlaying()) {
+            // Holding DELETE during Song playback/recording enables real-time note erasing!
+            setTransientDisplay("dEL-nt",
+                                "DELETE HELD: Hold or click any PAD (1-8) to erase wrong notes! (Right-click DELETE to release)", 2.2);
+        } else if (specialHeld_ || mode_ == OperatingMode::DeleteSongConfirm) {
             sequencer_.clearSong(sequencer_.getCurrentSongIndex());
             setTransientDisplay("dEL-dn", "Deleted Song " + std::to_string(sequencer_.getCurrentSongIndex() + 1), 1.8);
             mode_ = OperatingMode::Normal;
         } else {
             mode_ = OperatingMode::DeleteSongConfirm;
             setTransientDisplay("dEL-S" + std::to_string(sequencer_.getCurrentSongIndex() + 1),
-                                "Press DELETE again (or SPECIAL+DELETE) to clear Song", 2.0);
+                                "DELETE: Hold+PAD erases 1 pad's notes, or press DELETE again to clear entire Song", 2.2);
         }
         return;
     }
@@ -1090,6 +1118,9 @@ void SamplerEngine::releaseButton(const std::string& id) {
     std::lock_guard<std::mutex> lock(mutex_);
     if (id == "special") {
         specialHeld_ = false;
+    } else if (id == "delete") {
+        deleteHeld_ = false;
+        sequencer_.clearRealtimeErasePads();
     }
 }
 

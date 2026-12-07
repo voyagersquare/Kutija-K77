@@ -137,6 +137,7 @@ private:
     bool  effectOn_         = false;
     bool  effectSync_       = false;
     bool  specialHeld_      = false;
+    bool  deleteHeld_       = false;
     bool  sourceActive_     = false;
     bool  sourceFxEnabled_  = true;
     int   sourceMixLevel_   = 80;     // 0..100

@@ -49,12 +49,12 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         shell: pwsh
         run: |
-          $tag = if ("${{ github.ref }}".StartsWith("refs/tags/")) { "${{ github.ref_name }}" } else { "v1.5.0" }
+          $tag = if ("${{ github.ref }}".StartsWith("refs/tags/")) { "${{ github.ref_name }}" } else { "v1.6.0" }
           gh release view $tag 2>$null
           if ($LASTEXITCODE -eq 0) {
             gh release upload $tag dist/KutijaK77.exe dist/KutijaK77-Windows-x64.zip --clobber
           } else {
             gh release create $tag dist/KutijaK77.exe dist/KutijaK77-Windows-x64.zip `
-              --title "Kutija K-77 $tag (Ultra-Fine EDIT 1 & EDIT 2 Start/End Point Precision)" `
-              --notes "Samostalni Windows x64 program **Kutija K-77 $tag**: znatno finiji i precizniji koraci za **EDIT 1** i **EDIT 2** (miš, kotačić miša i strelice ↑/↓, ←/→ + Shift za mikro-korak), inkrementalno pomicanje bez skakanja za **START POINT** i **END POINT** (**EDIT 1** = glatki pomak, **EDIT 2** = ultra-fino trimanje ~1 ms / par samplova, **Shift** = sub-milisekundna preciznost) uz prikaz milisekundi i samplova uživo, plus fino ugađanje centi u **TUNING** modu."
+              --title "Kutija K-77 $tag (Right-Click HOLD/LATCH + Real-Time DELETE Note Erase)" `
+              --notes "Samostalni Windows x64 program **Kutija K-77 $tag**: **desni klik miša** na bilo koji gumb ili pad drži tu komandu stalno pritisnutom (svijetleći **HOLD** okvir i oznaka) za sve kombinacije dvaju gumba jednom rukom — npr. desni klik na **DELETE** + lijevi klik/držanje **PAD-a** briše pogrešno unesene note u sekvenceru uživo (ili sve note tog pada dok je sekvencer zaustavljen), desni klik na **SPECIAL** + **PAD ASSIGN** za Major Scale, desni klik na **PAD** u **GATE** modu itd."
           }

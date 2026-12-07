@@ -78,7 +78,7 @@ endif()
 juce_add_gui_app(KutijaK77
     PRODUCT_NAME "Kutija K-77"
     COMPANY_NAME "VoyagerSquare"
-    VERSION      1.5.0
+    VERSION      1.6.0
 )
 
 target_sources(KutijaK77 PRIVATE
@@ -97,7 +97,7 @@ target_compile_definitions(KutijaK77 PRIVATE
     JUCE_WEB_BROWSER=0
     JUCE_USE_CURL=0
     JUCE_APPLICATION_NAME_STRING="Kutija K-77"
-    JUCE_APPLICATION_VERSION_STRING="1.5.0"
+    JUCE_APPLICATION_VERSION_STRING="1.6.0"
     JUCE_ASIO=$<IF:$<BOOL:${WIN32}>,1,0>
     JUCE_WASAPI=1
     JUCE_DIRECTSOUND=1

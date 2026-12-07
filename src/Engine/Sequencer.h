@@ -44,10 +44,14 @@ public:
     // Real-time event recording from pad/MIDI presses
     void recordPadEvent(int padIndex, uint8_t velocity, bool isNoteOn);
 
-    // Song management (COPY, DELETE, capacity)
+    // Song management (COPY, DELETE, real-time note erase, capacity)
     int  getTotalEventCount() const;
     bool copySong(int srcIdx, int dstIdx);
     void clearSong(int idx);
+    int  erasePadEventsNearCurrentTick(int padIndex, int64_t windowTicks = kPpqn / 4);
+    int  eraseAllPadEventsInCurrentSong(int padIndex);
+    void setRealtimeErasePad(int padIndex, bool active);
+    void clearRealtimeErasePads();
     void loadFactoryDemoSongs();
 
     // MIDI Clock sync
@@ -72,6 +76,7 @@ private:
     void triggerClick(bool accented);
 
     std::array<SongData, kNumSongs> songs_;
+    std::array<bool, kTotalPads>    realtimeErasePads_{};
     int    currentSong_   = 0;
     double sampleRate_    = 44100.0;
     bool   playing_       = false;

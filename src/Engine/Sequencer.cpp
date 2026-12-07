@@ -162,6 +162,46 @@ void Sequencer::clearSong(int idx) {
     songs_[static_cast<size_t>(idx)].events.clear();
 }
 
+int Sequencer::erasePadEventsNearCurrentTick(int padIndex, int64_t windowTicks) {
+    if (padIndex < 0 || padIndex >= kTotalPads) return 0;
+    auto& song = getCurrentSong();
+    const int64_t total = std::max<int64_t>(kPpqn, song.totalTicks());
+    const int64_t cur = static_cast<int64_t>(std::llround(tickPos_)) % total;
+    const size_t before = song.events.size();
+
+    song.events.erase(
+        std::remove_if(song.events.begin(), song.events.end(),
+                       [&](const SongEvent& ev) {
+                           if (ev.padIndex != padIndex) return false;
+                           int64_t diff = std::abs((ev.tick % total) - cur);
+                           diff = std::min(diff, total - diff);
+                           return diff <= windowTicks;
+                       }),
+        song.events.end());
+    return static_cast<int>(before - song.events.size());
+}
+
+int Sequencer::eraseAllPadEventsInCurrentSong(int padIndex) {
+    if (padIndex < 0 || padIndex >= kTotalPads) return 0;
+    auto& events = getCurrentSong().events;
+    const size_t before = events.size();
+    events.erase(
+        std::remove_if(events.begin(), events.end(),
+                       [padIndex](const SongEvent& ev) { return ev.padIndex == padIndex; }),
+        events.end());
+    return static_cast<int>(before - events.size());
+}
+
+void Sequencer::setRealtimeErasePad(int padIndex, bool active) {
+    if (padIndex >= 0 && padIndex < kTotalPads) {
+        realtimeErasePads_[static_cast<size_t>(padIndex)] = active;
+    }
+}
+
+void Sequencer::clearRealtimeErasePads() {
+    realtimeErasePads_.fill(false);
+}
+
 void Sequencer::loadFactoryDemoSongs() {
     for (auto& s : songs_) {
         s = SongData{};
@@ -276,8 +316,24 @@ void Sequencer::triggerClick(bool accented) {
 }
 
 void Sequencer::fireEventsInTickRange(int64_t fromTick, int64_t toTick) {
+    auto& events = getCurrentSong().events;
+
+    bool anyErase = false;
+    for (bool b : realtimeErasePads_) {
+        if (b) { anyErase = true; break; }
+    }
+    if (anyErase) {
+        events.erase(
+            std::remove_if(events.begin(), events.end(),
+                           [&](const SongEvent& ev) {
+                               return ev.tick > fromTick && ev.tick <= toTick &&
+                                      ev.padIndex >= 0 && ev.padIndex < kTotalPads &&
+                                      realtimeErasePads_[static_cast<size_t>(ev.padIndex)];
+                           }),
+            events.end());
+    }
+
     if (!padCallback_) return;
-    const auto& events = getCurrentSong().events;
     for (const auto& ev : events) {
         if (ev.tick > fromTick && ev.tick <= toTick) {
             padCallback_(ev.padIndex, ev.velocity, ev.isNoteOn);

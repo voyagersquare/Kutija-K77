@@ -91,7 +91,9 @@ void TopUtilityBar::showKeysPopup() {
         "  G / M / H           GRADE / MONO-STEREO / PAD ASSIGN\n"
         "  Space / Enter       SONG PLAY-STOP / SONG REC\n"
         "  T / J / B / Esc     TAP BPM / AUTO SYNC / PLAYLIST / EXIT\n\n"
-        "TOP BAR UTILITIES\n"
+        "TOP BAR & MOUSE CONTROLS\n"
+        "  Right-Click Button  HOLD / LATCH button (for 2-button combos like DELETE + Pad or SPECIAL + Pad Assign)\n"
+        "  Right-Click Pad     HOLD / LATCH pad (great for GATE pads or real-time DELETE erase)\n"
         "  Import Audio        Browse & audition samples live before loading\n"
         "  PC Audio            Record computer audio (YouTube/Spotify/etc.) + press RECORD (I)";
 
