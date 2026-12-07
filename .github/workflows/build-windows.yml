@@ -49,12 +49,12 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         shell: pwsh
         run: |
-          $tag = if ("${{ github.ref }}".StartsWith("refs/tags/")) { "${{ github.ref_name }}" } else { "v1.7.0" }
+          $tag = if ("${{ github.ref }}".StartsWith("refs/tags/")) { "${{ github.ref_name }}" } else { "v1.8.0" }
           gh release view $tag 2>$null
           if ($LASTEXITCODE -eq 0) {
             gh release upload $tag dist/KutijaK77.exe dist/KutijaK77-Windows-x64.zip --clobber
           } else {
             gh release create $tag dist/KutijaK77.exe dist/KutijaK77-Windows-x64.zip `
-              --title "Kutija K-77 $tag (Authentic Hardware Song Mode & Playlist Mode)" `
-              --notes "Samostalni Windows x64 program **Kutija K-77 $tag**: 100% hardverski vjeran **Song Mode** i **Playlist Mode** (Opcija A Gate-Hold + LOOP/MARK Hold): +/- direktno bira Song 1-8 (ekran 0011-1), drzi TAP BPM + (-/+) za BPM (ekran bP 120), SONG REC + SONG PLAY/STOP za snimanje s Overdub petljom, SONG PLAY/STOP jednokratno ili LOOP/MARK za loop, te Playlist trenutno DJ prebacivanje izmedu Songova 1-8 s tocnim LED lampicama."
+              --title "Kutija K-77 $tag (256-Step Song Arranger & WAV/MP3 Song Export)" `
+              --notes "Samostalni Windows x64 program **Kutija K-77 $tag**: automatski skocni **Song Arranger (256 koraka)** u stilu FL Studio step sekvencera (jedan red, boje Kutije K-77) cim se ukljuci **PLAYLIST** - desni klik na korak otvara izbornik SONG 1-8, Shift + lijevi klik brise korak, svira neprekidno dok je prozor otvoren - plus potpuni **Export Song u WAV ili MP3** (16/24/32-bit WAV, 128-320 kbps MP3 s ID3v2.3 i RIFF INFO oznakama, naziv pjesme, autor, album, sample rate, mono/stereo, FX, normalizacija i release tail)."
           }

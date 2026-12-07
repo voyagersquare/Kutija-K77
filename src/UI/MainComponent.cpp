@@ -56,9 +56,16 @@ MainComponent::MainComponent() {
     }
 
     setSize(1160, 832);
+    startTimerHz(20);
 }
 
 MainComponent::~MainComponent() {
+    stopTimer();
+    arrangerWindow_.reset();
+    if (songExportDialog_ != nullptr) {
+        songExportDialog_->exitModalState(0);
+        delete songExportDialog_.getComponent();
+    }
     if (importDialog_ != nullptr) {
         importDialog_->exitModalState(0);
         delete importDialog_.getComponent();
@@ -76,6 +83,15 @@ MainComponent::~MainComponent() {
 void MainComponent::changeListenerCallback(juce::ChangeBroadcaster* source) {
     if (source == &deviceManager_) {
         saveAudioSettings();
+    }
+}
+
+void MainComponent::timerCallback() {
+    const bool playlistOn = (engine_.getSnapshot().mode == OperatingMode::Playlist);
+    if (playlistOn && arrangerWindow_ == nullptr) {
+        openSongArrangerWindow();
+    } else if (!playlistOn && arrangerWindow_ != nullptr) {
+        closeSongArrangerWindow();
     }
 }
 
@@ -228,6 +244,23 @@ void MainComponent::openImportAudioDialog() {
 }
 
 void MainComponent::openExportWavDialog() {
+    juce::PopupMenu menu;
+    menu.addSectionHeader("Kutija K-77 Export");
+    menu.addItem(1, "Export Song / Playlist (WAV / MP3)...");
+    menu.addItem(2, "Export Selected Pad Sample (WAV)...");
+
+    auto safe = juce::Component::SafePointer<MainComponent>(this);
+    menu.showMenuAsync(juce::PopupMenu::Options(), [safe](int choice) {
+        if (safe == nullptr) return;
+        if (choice == 1) {
+            safe->openExportSongDialog(safe->engine_.getArrangerUsedCount() > 0);
+        } else if (choice == 2) {
+            safe->openExportPadWavDialog();
+        }
+    });
+}
+
+void MainComponent::openExportPadWavDialog() {
     fileChooser_ = std::make_unique<juce::FileChooser>(
         "Export Selected Pad Sample as WAV",
         juce::File::getSpecialLocation(juce::File::userDesktopDirectory).getChildFile("kutija_sample.wav"),
@@ -241,6 +274,75 @@ void MainComponent::openExportWavDialog() {
                 engine_.exportSelectedPadToWav(file);
             }
         });
+}
+
+void MainComponent::openExportSongDialog(bool defaultToArranger) {
+    if (songExportDialog_ != nullptr) {
+        songExportDialog_->toFront(true);
+        return;
+    }
+
+    auto closeFn = [safe = juce::Component::SafePointer<MainComponent>(this)] {
+        if (safe == nullptr) return;
+        if (safe->songExportDialog_ != nullptr) {
+            safe->songExportDialog_->closeButtonPressed();
+        }
+    };
+
+    auto content = std::make_unique<SongExportComponent>(
+        engine_, defaultToArranger, std::move(closeFn));
+
+    juce::DialogWindow::LaunchOptions opts;
+    opts.content.setOwned(content.release());
+    opts.dialogTitle = "Kutija K-77 — Export Song (WAV / MP3)";
+    opts.dialogBackgroundColour = juce::Colour::fromRGB(16, 17, 19);
+    opts.escapeKeyTriggersCloseButton = true;
+    opts.useNativeTitleBar = true;
+    opts.resizable = false;
+    songExportDialog_ = opts.launchAsync();
+}
+
+void MainComponent::openSongArrangerWindow() {
+    if (arrangerWindow_ != nullptr) {
+        arrangerWindow_->toFront(true);
+        return;
+    }
+
+    auto safe = juce::Component::SafePointer<MainComponent>(this);
+    arrangerWindow_ = std::make_unique<SongArrangerWindow>(
+        engine_,
+        [safe] {
+            if (safe != nullptr) safe->openExportSongDialog(true);
+        },
+        [safe] {
+            if (safe == nullptr) return;
+            // Closing Song Arranger stops playback and exits Playlist mode cleanly
+            safe->engine_.exitPlaylistMode();
+            juce::MessageManager::callAsync([safe] {
+                if (safe != nullptr) {
+                    safe->closeSongArrangerWindow();
+                }
+            });
+        });
+
+    if (auto* topWin = getTopLevelComponent()) {
+        const auto mainBounds = topWin->getScreenBounds();
+        const int targetW = std::min(1140, std::max(860, mainBounds.getWidth()));
+        const int targetH = 290;
+        const int targetX = mainBounds.getX() + (mainBounds.getWidth() - targetW) / 2;
+        const int targetY = std::max(40, mainBounds.getBottom() - targetH - 24);
+        arrangerWindow_->setBounds(targetX, targetY, targetW, targetH);
+    }
+    arrangerWindow_->toFront(true);
+}
+
+void MainComponent::closeSongArrangerWindow() {
+    if (arrangerWindow_ != nullptr) {
+        arrangerWindow_.reset();
+    }
+    if (faceplate_) {
+        faceplate_->grabKeyboardFocus();
+    }
 }
 
 void MainComponent::openLoadCardDialog() {

@@ -39,6 +39,23 @@ public:
     bool isPlaylistLoop() const { return playlistLoop_; }
     void triggerPlaylistSong(int songIdx);
 
+    // 256-Step Song Arranger (extended Playlist chain sequencer)
+    void   setArrangerStep(int stepIdx, int songIdx); // songIdx: -1 = empty, 0..7 = Song 1..8
+    int    getArrangerStep(int stepIdx) const;
+    void   clearArranger();
+    int    getArrangerLastUsedStep() const;
+    int    getArrangerUsedCount() const;
+    double getSongDurationSeconds(int songIdx) const;
+    double getArrangerDurationSeconds() const;
+    const std::array<int, kArrangerSteps>& getArrangerSteps() const { return arrangerSteps_; }
+    void   setArrangerSteps(const std::array<int, kArrangerSteps>& steps);
+    bool   startArrangerPlayback(int startStep = 0, bool loop = true);
+    void   stopArrangerPlayback();
+    bool   isArrangerPlaying() const { return arrangerPlaying_; }
+    void   setArrangerLoop(bool loop) { arrangerLoop_ = loop; }
+    bool   isArrangerLoop() const { return arrangerLoop_; }
+    int    getArrangerCurrentStep() const { return arrangerCurrentStep_; }
+
     // Tempo & Tap BPM
     void   setBpm(double bpm);
     double getBpm() const { return songs_[static_cast<size_t>(currentSong_)].bpm; }
@@ -78,8 +95,9 @@ private:
     void fireEventsInTickRange(int64_t fromTick, int64_t toTick);
     void triggerClick(bool accented);
 
-    std::array<SongData, kNumSongs> songs_;
-    std::array<bool, kTotalPads>    realtimeErasePads_{};
+    std::array<SongData, kNumSongs>        songs_;
+    std::array<int, kArrangerSteps>        arrangerSteps_{};
+    std::array<bool, kTotalPads>           realtimeErasePads_{};
     int    currentSong_   = 0;
     double sampleRate_    = 44100.0;
     bool   playing_       = false;
@@ -88,6 +106,9 @@ private:
     bool   inPreCount_    = false;
     bool   playlistMode_  = false;
     bool   playlistLoop_  = false;
+    bool   arrangerPlaying_     = false;
+    bool   arrangerLoop_        = true;
+    int    arrangerCurrentStep_ = -1;
 
     double  tickPos_            = 0.0;
     int64_t lastTick_           = -1;

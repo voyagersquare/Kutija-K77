@@ -6,7 +6,7 @@ namespace k77 {
 
 namespace {
 constexpr uint32_t kMagic   = 0x37374B53u; // "SK77"
-constexpr uint32_t kVersion = 1;
+constexpr uint32_t kVersion = 2;
 }
 
 juce::File SmartMediaStore::getInternalBackupFile() {
@@ -107,6 +107,12 @@ bool SmartMediaStore::saveBundle(const juce::File& file,
         }
     }
 
+    // Version 2: 256-step Song Arranger sequence (-1 = empty, 0..7 = Song 1..8)
+    const auto& arrSteps = sequencer.getArrangerSteps();
+    for (int i = 0; i < kArrangerSteps; ++i) {
+        out->writeByte(static_cast<char>(static_cast<int8_t>(arrSteps[static_cast<size_t>(i)])));
+    }
+
     out->flush();
     return true;
 }
@@ -126,7 +132,7 @@ bool SmartMediaStore::loadBundle(const juce::File& file,
 
     const uint32_t magic = static_cast<uint32_t>(in->readInt());
     const uint32_t ver   = static_cast<uint32_t>(in->readInt());
-    if (magic != kMagic || ver != kVersion) return false;
+    if (magic != kMagic || (ver != 1 && ver != kVersion)) return false;
 
     effectDialIndex = std::clamp(in->readInt(), 0, kNumEffectsPerBank - 1);
     effectBankB     = in->readBool();
@@ -151,6 +157,7 @@ bool SmartMediaStore::loadBundle(const juce::File& file,
     }
 
     sequencer.stop();
+    sequencer.clearArranger();
     for (int i = 0; i < kNumSongs; ++i) {
         auto& s = sequencer.getSong(i);
         s.barLength   = std::clamp(in->readInt(), 1, kMaxSongBars);
@@ -192,6 +199,16 @@ bool SmartMediaStore::loadBundle(const juce::File& file,
             }
         }
         memory.storeNativeSlot(i, std::move(buf), grade, stereo, name);
+    }
+
+    if (ver >= 2 && !in->isExhausted()) {
+        std::array<int, kArrangerSteps> arrSteps{};
+        arrSteps.fill(-1);
+        for (int i = 0; i < kArrangerSteps && !in->isExhausted(); ++i) {
+            const int8_t raw = static_cast<int8_t>(in->readByte());
+            arrSteps[static_cast<size_t>(i)] = (raw >= 0 && raw < kNumSongs) ? static_cast<int>(raw) : -1;
+        }
+        sequencer.setArrangerSteps(arrSteps);
     }
 
     return true;

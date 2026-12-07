@@ -4,6 +4,8 @@
 #include "../Engine/SamplerEngine.h"
 #include "AudioImportDialog.h"
 #include "HardwareFaceplate.h"
+#include "SongArrangerWindow.h"
+#include "SongExportDialog.h"
 #include "TopUtilityBar.h"
 #include <juce_audio_utils/juce_audio_utils.h>
 #include <atomic>
@@ -15,7 +17,8 @@ namespace k77 {
 class MainComponent : public juce::Component,
                       private juce::AudioIODeviceCallback,
                       private juce::MidiInputCallback,
-                      private juce::ChangeListener {
+                      private juce::ChangeListener,
+                      private juce::Timer {
 public:
     MainComponent();
     ~MainComponent() override;
@@ -34,6 +37,7 @@ private:
     void audioDeviceStopped() override;
     void handleIncomingMidiMessage(juce::MidiInput* source, const juce::MidiMessage& message) override;
     void changeListenerCallback(juce::ChangeBroadcaster* source) override;
+    void timerCallback() override;
 
     static juce::File getAudioSettingsFile();
     void saveAudioSettings() const;
@@ -41,6 +45,10 @@ private:
     void openAudioMidiDialog();
     void openImportAudioDialog();
     void openExportWavDialog();
+    void openExportPadWavDialog();
+    void openExportSongDialog(bool defaultToArranger);
+    void openSongArrangerWindow();
+    void closeSongArrangerWindow();
     void openLoadCardDialog();
     void openSaveCardDialog();
     bool togglePcAudio(bool enable);
@@ -56,10 +64,12 @@ private:
     std::vector<float>  pcAudioL_;
     std::vector<float>  pcAudioR_;
 
-    std::unique_ptr<TopUtilityBar>     utilityBar_;
-    std::unique_ptr<HardwareFaceplate> faceplate_;
-    std::unique_ptr<juce::FileChooser> fileChooser_;
+    std::unique_ptr<TopUtilityBar>      utilityBar_;
+    std::unique_ptr<HardwareFaceplate>  faceplate_;
+    std::unique_ptr<juce::FileChooser>  fileChooser_;
+    std::unique_ptr<SongArrangerWindow> arrangerWindow_;
     juce::Component::SafePointer<juce::DialogWindow> importDialog_;
+    juce::Component::SafePointer<juce::DialogWindow> songExportDialog_;
 };
 
 } // namespace k77

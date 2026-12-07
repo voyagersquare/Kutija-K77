@@ -14,6 +14,7 @@ static constexpr int kMaxVoicesMono      = 8;                        // 8 mono o
 static constexpr int kNumEffectsPerBank  = 11;
 static constexpr int kTotalEffects       = 22;
 static constexpr int kNumSongs           = 8;
+static constexpr int kArrangerSteps      = 256; // Extended Song Arranger step sequencer slots
 static constexpr int kMaxSeqEvents       = 5000;
 static constexpr int kMaxSongBars        = 300;
 static constexpr int kPpqn               = 96;
@@ -302,6 +303,8 @@ struct HardwareUiSnapshot {
     double bpm            = 120.0;
     int   currentMeasure  = 1;
     int   currentBeat     = 1;
+    bool  arrangerPlaying = false;
+    int   arrangerCurrentStep = -1;
 };
 
 } // namespace k77

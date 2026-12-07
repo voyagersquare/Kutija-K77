@@ -19,6 +19,40 @@ FetchContent_Declare(
 )
 FetchContent_MakeAvailable(JUCE)
 
+FetchContent_Declare(
+    shine
+    GIT_REPOSITORY https://github.com/toots/shine.git
+    GIT_TAG        main
+    GIT_SHALLOW    TRUE
+)
+FetchContent_MakeAvailable(shine)
+
+add_library(shine_mp3 STATIC
+    "${shine_SOURCE_DIR}/src/lib/bitstream.c"
+    "${shine_SOURCE_DIR}/src/lib/huffman.c"
+    "${shine_SOURCE_DIR}/src/lib/info.c"
+    "${shine_SOURCE_DIR}/src/lib/kernels.c"
+    "${shine_SOURCE_DIR}/src/lib/kernels_arm.c"
+    "${shine_SOURCE_DIR}/src/lib/kernels_x86.c"
+    "${shine_SOURCE_DIR}/src/lib/l3bitstream.c"
+    "${shine_SOURCE_DIR}/src/lib/l3loop.c"
+    "${shine_SOURCE_DIR}/src/lib/l3mdct.c"
+    "${shine_SOURCE_DIR}/src/lib/l3subband.c"
+    "${shine_SOURCE_DIR}/src/lib/layer3.c"
+    "${shine_SOURCE_DIR}/src/lib/precomputed_tables.c"
+    "${shine_SOURCE_DIR}/src/lib/psy.c"
+    "${shine_SOURCE_DIR}/src/lib/resample.c"
+    "${shine_SOURCE_DIR}/src/lib/reservoir.c"
+    "${shine_SOURCE_DIR}/src/lib/tables.c"
+)
+set_target_properties(shine_mp3 PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON)
+target_include_directories(shine_mp3 PUBLIC "${shine_SOURCE_DIR}/src/lib")
+if(MSVC)
+    target_compile_options(shine_mp3 PRIVATE /W0)
+else()
+    target_compile_options(shine_mp3 PRIVATE -w)
+endif()
+
 # Embed Blender-rendered UI assets directly into the standalone executable
 juce_add_binary_data(KutijaAssets
     HEADER_NAME "KutijaAssets.h"
@@ -49,6 +83,8 @@ set(AUDIO_SOURCES
     src/Audio/SystemAudioLoopback.cpp
     src/Audio/AudioPreviewPlayer.h
     src/Audio/AudioPreviewPlayer.cpp
+    src/Audio/SongExporter.h
+    src/Audio/SongExporter.cpp
 )
 
 set(UI_SOURCES
@@ -60,6 +96,10 @@ set(UI_SOURCES
     src/UI/TopUtilityBar.cpp
     src/UI/AudioImportDialog.h
     src/UI/AudioImportDialog.cpp
+    src/UI/SongExportDialog.h
+    src/UI/SongExportDialog.cpp
+    src/UI/SongArrangerWindow.h
+    src/UI/SongArrangerWindow.cpp
     src/UI/MainComponent.h
     src/UI/MainComponent.cpp
 )
@@ -78,7 +118,7 @@ endif()
 juce_add_gui_app(KutijaK77
     PRODUCT_NAME "Kutija K-77"
     COMPANY_NAME "VoyagerSquare"
-    VERSION      1.7.0
+    VERSION      1.8.0
 )
 
 target_sources(KutijaK77 PRIVATE
@@ -97,7 +137,7 @@ target_compile_definitions(KutijaK77 PRIVATE
     JUCE_WEB_BROWSER=0
     JUCE_USE_CURL=0
     JUCE_APPLICATION_NAME_STRING="Kutija K-77"
-    JUCE_APPLICATION_VERSION_STRING="1.7.0"
+    JUCE_APPLICATION_VERSION_STRING="1.8.0"
     JUCE_ASIO=$<IF:$<BOOL:${WIN32}>,1,0>
     JUCE_WASAPI=1
     JUCE_DIRECTSOUND=1
@@ -110,6 +150,7 @@ target_compile_definitions(KutijaK77 PRIVATE
 
 target_link_libraries(KutijaK77 PRIVATE
     KutijaAssets
+    shine_mp3
     juce::juce_gui_extra
     juce::juce_audio_utils
     juce::juce_audio_devices
@@ -145,6 +186,7 @@ target_compile_definitions(KutijaK77_Tests PRIVATE
 )
 
 target_link_libraries(KutijaK77_Tests PRIVATE
+    shine_mp3
     juce::juce_audio_formats
     juce::juce_audio_basics
     juce::juce_dsp

@@ -1,5 +1,7 @@
 #include "Engine/SamplerEngine.h"
 #include "Audio/AudioPreviewPlayer.h"
+#include "Audio/SongExporter.h"
+#include <juce_audio_formats/juce_audio_formats.h>
 #include <juce_events/juce_events.h>
 #include <cmath>
 #include <iostream>
@@ -557,6 +559,189 @@ int main() {
         eng.pressButton("playlist");
         check(!eng.getSequencer().isPlaying() && eng.getSnapshot().mode == OperatingMode::Normal,
               "SONG PLAY/STOP stops Playlist playback and PLAYLIST exits cleanly");
+    }
+
+    // 21. 256-Step Song Arranger sequencing (S1, S1, S1, S2), loop wrap, and one-shot stop
+    {
+        SamplerEngine eng;
+        eng.prepare(44100.0, 512);
+        eng.resetFactoryDemo();
+
+        // Make Song 1 and Song 2 compact 1-bar 240 BPM patterns (1.0s each) for fast verification
+        eng.getSequencer().getSong(0).barLength = 1;
+        eng.getSequencer().getSong(0).beatsPerBar = 4;
+        eng.getSequencer().getSong(0).bpm = 240.0;
+        eng.getSequencer().getSong(1).barLength = 1;
+        eng.getSequencer().getSong(1).beatsPerBar = 4;
+        eng.getSequencer().getSong(1).bpm = 240.0;
+
+        // Arrange: SONG 1, SONG 1, SONG 1, SONG 2 (plus step 255 boundary check)
+        eng.setArrangerStep(0, 0);
+        eng.setArrangerStep(1, 0);
+        eng.setArrangerStep(2, 0);
+        eng.setArrangerStep(3, 1);
+        eng.setArrangerStep(255, 1);
+        check(eng.getArrangerUsedCount() == 5 && eng.getArrangerStep(255) == 1,
+              "Song Arranger supports all 256 steps (0..255)");
+
+        // Clear step 255 (like Shift + Left-Click)
+        eng.setArrangerStep(255, -1);
+        check(eng.getArrangerUsedCount() == 4 && std::abs(eng.getArrangerDurationSeconds() - 4.0) < 0.01,
+              "Song Arranger clearing step works & total duration is exact (4.0s)");
+
+        // Start Arranger playback with LOOP ON (default while window is open)
+        check(eng.startArrangerPlayback(0, true), "Song Arranger playback starts on populated steps");
+        check(eng.isArrangerPlaying() && eng.getArrangerCurrentStep() == 0 && eng.getSnapshot().currentSong == 0,
+              "Song Arranger begins at Step 0 (Song 1)");
+
+        // Advance 3.25 seconds -> should now be at Step 3 (Song 2)!
+        runAudioBlocks(eng, static_cast<int>(44100 * 3.25));
+        check(eng.isArrangerPlaying() && eng.getArrangerCurrentStep() == 3 && eng.getSnapshot().currentSong == 1,
+              "Song Arranger advances S1->S1->S1->S2 to Step 3 (Song 2)");
+
+        // Advance another 1.0s -> with LOOP ON, wraps seamlessly back to Step 0 (Song 1)!
+        runAudioBlocks(eng, 44100);
+        check(eng.isArrangerPlaying() && eng.getArrangerCurrentStep() == 0 && eng.getSnapshot().currentSong == 0,
+              "Song Arranger loops continuously back to Step 0 when LOOP is ON");
+
+        // Disable LOOP and run 4.2s -> should finish cleanly and stop!
+        eng.setArrangerLoop(false);
+        runAudioBlocks(eng, static_cast<int>(44100 * 4.2));
+        check(!eng.isArrangerPlaying() && !eng.getSequencer().isPlaying(),
+              "Song Arranger stops cleanly at end when LOOP is OFF");
+    }
+
+    // 22. SmartMediaStore v2 persists all 256 Song Arranger steps cleanly
+    {
+        SamplerEngine eng;
+        eng.prepare(44100.0, 512);
+        eng.resetFactoryDemo();
+        eng.setArrangerStep(0, 0);
+        eng.setArrangerStep(1, 0);
+        eng.setArrangerStep(2, 0);
+        eng.setArrangerStep(3, 1);
+        eng.setArrangerStep(255, 7);
+
+        auto tmpCard = juce::File::getSpecialLocation(juce::File::tempDirectory)
+                           .getChildFile("kutija_test_v2_arranger.k77card");
+        check(eng.saveSmartMediaCard(tmpCard), "SmartMedia v2 saves 256-step Arranger bundle");
+
+        eng.resetEmpty();
+        check(eng.getArrangerUsedCount() == 0, "resetEmpty clears Arranger before reload");
+        check(eng.loadSmartMediaCard(tmpCard), "SmartMedia v2 reloads bundle cleanly");
+        check(eng.getArrangerUsedCount() == 5 &&
+                  eng.getArrangerStep(0) == 0 &&
+                  eng.getArrangerStep(3) == 1 &&
+                  eng.getArrangerStep(255) == 7,
+              "SmartMedia v2 restores exact 256-step Song Arranger sequence");
+        tmpCard.deleteFile();
+    }
+
+    // 23. Offline WAV Song Export (24-bit Stereo + RIFF metadata + Mono Normalize)
+    {
+        SamplerEngine eng;
+        eng.prepare(44100.0, 512);
+        eng.resetFactoryDemo();
+        eng.getSequencer().getSong(0).barLength = 1;
+        eng.getSequencer().getSong(0).bpm = 180.0;
+        eng.getSequencer().getSong(1).barLength = 1;
+        eng.getSequencer().getSong(1).bpm = 180.0;
+        eng.setArrangerStep(0, 0);
+        eng.setArrangerStep(1, 1);
+
+        auto wavFile = juce::File::getSpecialLocation(juce::File::tempDirectory)
+                           .getChildFile("kutija_test_song_export.wav");
+        SongExportOptions opts;
+        opts.outputFile      = wavFile;
+        opts.title           = "Kutija BoomBap Test";
+        opts.artist          = "Kutija K-77";
+        opts.album           = "Unit Test Session";
+        opts.year            = "2026";
+        opts.format          = ExportAudioFormat::WAV;
+        opts.useArranger     = true;
+        opts.sampleRate      = 44100;
+        opts.mono            = false;
+        opts.wavBitDepth     = 24;
+        opts.tailSeconds     = 0.5;
+        opts.includeFx       = true;
+        opts.normalize       = true;
+
+        std::string err;
+        float lastProg = 0.0f;
+        const bool ok = SongExporter::exportSong(eng, opts, err, [&](float p) { lastProg = p; });
+        check(ok && wavFile.existsAsFile() && lastProg >= 0.99f,
+              "Offline WAV Song Export writes valid 24-bit Stereo file with progress callback");
+
+        juce::AudioFormatManager fm;
+        fm.registerBasicFormats();
+        std::unique_ptr<juce::AudioFormatReader> rdr(fm.createReaderFor(wavFile));
+        bool wavAudioValid = false;
+        if (rdr && rdr->numChannels == 2 && rdr->bitsPerSample == 24 && std::abs(rdr->sampleRate - 44100.0) < 1.0) {
+            const int n = static_cast<int>(rdr->lengthInSamples);
+            juce::AudioBuffer<float> buf(2, n);
+            rdr->read(&buf, 0, n, 0, true, true);
+            const float peak = buf.getMagnitude(0, n);
+            // Normalized to -0.3 dBFS (~0.966)
+            wavAudioValid = (n > 44100 * 2 && peak > 0.90f && peak <= 1.0f);
+        }
+        check(wavAudioValid, "Exported WAV decodes as 24-bit 44.1kHz Stereo with normalized -0.3 dBFS peak");
+        wavFile.deleteFile();
+    }
+
+    // 24. Offline MP3 Song Export via Shine (320 kbps Joint Stereo + ID3v2.3 + JUCE MP3AudioFormat decode)
+    {
+        SamplerEngine eng;
+        eng.prepare(44100.0, 512);
+        eng.resetFactoryDemo();
+        eng.getSequencer().getSong(0).barLength = 1;
+        eng.getSequencer().getSong(0).bpm = 180.0;
+        eng.setArrangerStep(0, 0);
+        eng.setArrangerStep(1, 0);
+
+        auto mp3File = juce::File::getSpecialLocation(juce::File::tempDirectory)
+                           .getChildFile("kutija_test_song_export.mp3");
+        SongExportOptions opts;
+        opts.outputFile      = mp3File;
+        opts.title           = "Kutija MP3 Test";
+        opts.artist          = "Kutija K-77";
+        opts.album           = "Unit Test Session";
+        opts.year            = "2026";
+        opts.format          = ExportAudioFormat::MP3;
+        opts.useArranger     = true;
+        opts.sampleRate      = 44100;
+        opts.mono            = false;
+        opts.mp3Bitrate      = 320;
+        opts.mp3JointStereo  = true;
+        opts.tailSeconds     = 0.5;
+        opts.includeFx       = true;
+        opts.normalize       = true;
+
+        std::string err;
+        const bool ok = SongExporter::exportSong(eng, opts, err);
+        check(ok && mp3File.existsAsFile() && mp3File.getSize() > 16000,
+              "Offline MP3 Song Export (Shine 320 kbps) succeeds and produces non-empty MP3 file");
+
+        // Verify ID3v2.3 header magic ("ID3")
+        juce::MemoryBlock rawBytes;
+        mp3File.loadFileAsData(rawBytes);
+        const bool hasId3 = (rawBytes.getSize() >= 10 &&
+                             rawBytes[0] == 'I' && rawBytes[1] == 'D' && rawBytes[2] == '3' && rawBytes[3] == 3);
+        check(hasId3, "Exported MP3 begins with valid ID3v2.3 metadata header");
+
+        // Full decode verification using JUCE MP3AudioFormat
+        juce::AudioFormatManager fm;
+        fm.registerBasicFormats();
+        std::unique_ptr<juce::AudioFormatReader> rdr(fm.createReaderFor(mp3File));
+        bool mp3DecodedOk = false;
+        if (rdr && rdr->numChannels == 2 && std::abs(rdr->sampleRate - 44100.0) < 1.0) {
+            const int n = static_cast<int>(std::min<int64_t>(rdr->lengthInSamples, 44100 * 10));
+            juce::AudioBuffer<float> buf(2, n);
+            rdr->read(&buf, 0, n, 0, true, true);
+            const float peak = buf.getMagnitude(0, n);
+            mp3DecodedOk = (n > 44100 * 2 && peak > 0.2f);
+        }
+        check(mp3DecodedOk, "Exported MP3 decodes cleanly through JUCE MP3AudioFormat with stereo audio content");
+        mp3File.deleteFile();
     }
 
     std::cout << "\n=== Kutija K-77 Test Summary: " << gPassed << " passed, " << gFailed << " failed ===\n";

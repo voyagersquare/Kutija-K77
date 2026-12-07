@@ -9,6 +9,7 @@ constexpr double kTwoPi = 6.28318530717958647692;
 }
 
 Sequencer::Sequencer() {
+    arrangerSteps_.fill(-1);
     loadFactoryDemoSongs();
 }
 
@@ -27,6 +28,9 @@ void Sequencer::selectSong(int songIdx) {
 }
 
 void Sequencer::startPlayback(bool record, bool loopPlayback) {
+    arrangerPlaying_ = false;
+    arrangerCurrentStep_ = -1;
+
     auto& song = getCurrentSong();
     const int bpb = std::max(2, song.beatsPerBar);
     playing_ = true;
@@ -60,6 +64,8 @@ void Sequencer::stop() {
     recording_ = false;
     songLoop_ = false;
     inPreCount_ = false;
+    arrangerPlaying_ = false;
+    arrangerCurrentStep_ = -1;
     tickPos_ = 0.0;
     lastTick_ = -1;
     lastBeatPlayed_ = -1;
@@ -84,6 +90,9 @@ void Sequencer::setPlaylistMode(bool on) {
     playlistMode_ = on;
     if (!on) {
         playlistLoop_ = false;
+        if (arrangerPlaying_) {
+            stop();
+        }
     }
 }
 
@@ -92,6 +101,114 @@ void Sequencer::triggerPlaylistSong(int songIdx) {
     currentSong_ = songIdx;
     // Authentic ST-224 DJ-style immediate switch from Measure 1 Beat 1
     startPlayback(false, true);
+}
+
+void Sequencer::setArrangerStep(int stepIdx, int songIdx) {
+    if (stepIdx < 0 || stepIdx >= kArrangerSteps) return;
+    if (songIdx < 0 || songIdx >= kNumSongs) {
+        arrangerSteps_[static_cast<size_t>(stepIdx)] = -1;
+    } else {
+        arrangerSteps_[static_cast<size_t>(stepIdx)] = songIdx;
+    }
+}
+
+int Sequencer::getArrangerStep(int stepIdx) const {
+    if (stepIdx < 0 || stepIdx >= kArrangerSteps) return -1;
+    return arrangerSteps_[static_cast<size_t>(stepIdx)];
+}
+
+void Sequencer::clearArranger() {
+    arrangerSteps_.fill(-1);
+    if (arrangerPlaying_) {
+        stop();
+    }
+}
+
+int Sequencer::getArrangerLastUsedStep() const {
+    for (int i = kArrangerSteps - 1; i >= 0; --i) {
+        if (arrangerSteps_[static_cast<size_t>(i)] >= 0) return i;
+    }
+    return -1;
+}
+
+int Sequencer::getArrangerUsedCount() const {
+    int count = 0;
+    for (int s : arrangerSteps_) {
+        if (s >= 0 && s < kNumSongs) ++count;
+    }
+    return count;
+}
+
+double Sequencer::getSongDurationSeconds(int songIdx) const {
+    const auto& s = getSong(songIdx);
+    const double bpm = std::max(40.0, s.bpm);
+    const double beats = static_cast<double>(std::max(1, s.barLength) * std::max(2, s.beatsPerBar));
+    return beats * (60.0 / bpm);
+}
+
+double Sequencer::getArrangerDurationSeconds() const {
+    double total = 0.0;
+    for (int s : arrangerSteps_) {
+        if (s >= 0 && s < kNumSongs) {
+            total += getSongDurationSeconds(s);
+        }
+    }
+    return total;
+}
+
+void Sequencer::setArrangerSteps(const std::array<int, kArrangerSteps>& steps) {
+    for (int i = 0; i < kArrangerSteps; ++i) {
+        const int v = steps[static_cast<size_t>(i)];
+        arrangerSteps_[static_cast<size_t>(i)] = (v >= 0 && v < kNumSongs) ? v : -1;
+    }
+}
+
+bool Sequencer::startArrangerPlayback(int startStep, bool loop) {
+    int firstStep = -1;
+    const int beginIdx = std::clamp(startStep, 0, kArrangerSteps - 1);
+    for (int i = beginIdx; i < kArrangerSteps; ++i) {
+        if (arrangerSteps_[static_cast<size_t>(i)] >= 0) {
+            firstStep = i;
+            break;
+        }
+    }
+    if (firstStep < 0) {
+        for (int i = 0; i < beginIdx; ++i) {
+            if (arrangerSteps_[static_cast<size_t>(i)] >= 0) {
+                firstStep = i;
+                break;
+            }
+        }
+    }
+    if (firstStep < 0) return false;
+
+    currentSong_         = arrangerSteps_[static_cast<size_t>(firstStep)];
+    arrangerPlaying_     = true;
+    arrangerLoop_        = loop;
+    arrangerCurrentStep_ = firstStep;
+    playing_             = true;
+    recording_           = false;
+    songLoop_            = false;
+    inPreCount_          = false;
+    tickPos_             = 0.0;
+    lastTick_            = -1;
+    lastBeatPlayed_      = -1;
+    preCountPosTicks_    = 0.0;
+    preCountLastBeat_    = -1;
+    preCountTotalBeats_  = 0;
+    currentMeasure_      = 1;
+    currentBeat_         = 1;
+    clickEnv_            = 0.0f;
+    for (auto& ev : getCurrentSong().events) ev.skipOnce = false;
+    return true;
+}
+
+void Sequencer::stopArrangerPlayback() {
+    if (arrangerPlaying_) {
+        stop();
+    } else {
+        arrangerCurrentStep_ = -1;
+    }
 }
 
 void Sequencer::setBpm(double bpm) {
@@ -462,11 +579,44 @@ float Sequencer::processSample() {
         // Fire remaining events up to end of song
         fireEventsInTickRange(lastTick_, total - 1);
 
-        // Authentic ST-224 end-of-song rules:
-        // - SONG REC (Overdub): always loops continuously
-        // - PLAYLIST: loops seamlessly while pad is held (Option A) or while LOOP/MARK Hold is ON (never auto-chains!)
-        // - SONG PLAY: loops only when Song Loop (LOOP/MARK) is active; otherwise plays once and stops!
-        if (recording_ || playlistMode_ || songLoop_) {
+        if (arrangerPlaying_) {
+            // Advance to the next populated step in the 256-step Song Arranger
+            int nextStep = -1;
+            for (int i = arrangerCurrentStep_ + 1; i < kArrangerSteps; ++i) {
+                if (arrangerSteps_[static_cast<size_t>(i)] >= 0) {
+                    nextStep = i;
+                    break;
+                }
+            }
+            if (nextStep < 0 && arrangerLoop_) {
+                for (int i = 0; i < kArrangerSteps; ++i) {
+                    if (arrangerSteps_[static_cast<size_t>(i)] >= 0) {
+                        nextStep = i;
+                        break;
+                    }
+                }
+            }
+            if (nextStep >= 0) {
+                const double oldBpm = std::max(40.0, song.bpm);
+                arrangerCurrentStep_ = nextStep;
+                currentSong_ = arrangerSteps_[static_cast<size_t>(nextStep)];
+                auto& nextSong = getCurrentSong();
+                for (auto& ev : nextSong.events) ev.skipOnce = false;
+                // Scale sub-sample overflow proportionally if the next Song has a different BPM
+                const double overflowTicks = tickPos_ - static_cast<double>(total);
+                tickPos_ = overflowTicks * (std::max(40.0, nextSong.bpm) / oldBpm);
+                lastTick_ = -1;
+                lastBeatPlayed_ = -1;
+                curTick = static_cast<int64_t>(std::floor(tickPos_));
+            } else {
+                stop();
+                return renderClick();
+            }
+        } else if (recording_ || playlistMode_ || songLoop_) {
+            // Authentic ST-224 end-of-song rules:
+            // - SONG REC (Overdub): always loops continuously
+            // - PLAYLIST: loops seamlessly while pad is held (Option A) or while LOOP/MARK Hold is ON
+            // - SONG PLAY: loops only when Song Loop (LOOP/MARK) is active; otherwise plays once and stops!
             tickPos_ -= static_cast<double>(total);
             lastTick_ = -1;
             lastBeatPlayed_ = -1;

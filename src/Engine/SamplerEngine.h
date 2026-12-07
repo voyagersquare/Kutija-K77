@@ -61,6 +61,49 @@ public:
     // UI snapshot for 60Hz hardware faceplate & 7-segment display repaint
     HardwareUiSnapshot getSnapshot() const;
 
+    // 256-Step Song Arranger API (thread-safe for floating Song Arranger window)
+    struct SongSummary {
+        int    songIndex = 0;
+        int    barLength = 2;
+        int    beatsPerBar = 4;
+        double bpm = 120.0;
+        int    eventCount = 0;
+        double durationSeconds = 4.0;
+    };
+
+    struct OfflineRenderSpec {
+        bool   useArranger       = true;    // true = 256-step Song Arranger; false = single songIndex
+        int    songIndex         = 0;       // 0..7 when useArranger == false
+        double sampleRate        = 44100.0; // 32000, 44100, or 48000 Hz
+        bool   mono              = false;
+        bool   includeFx         = true;
+        bool   includeVintageDac = true;
+        bool   normalize         = false;   // peak normalize to -0.3 dBFS
+        double tailSeconds       = 2.0;     // post-song voice & FX tail
+    };
+
+    void   setArrangerStep(int stepIdx, int songIdx);
+    int    getArrangerStep(int stepIdx) const;
+    std::array<int, kArrangerSteps> getArrangerSteps() const;
+    void   clearArranger();
+    int    getArrangerUsedCount() const;
+    double getArrangerDurationSeconds() const;
+    double getSongDurationSeconds(int songIdx) const;
+    SongSummary getSongSummary(int songIdx) const;
+    bool   startArrangerPlayback(int startStep = 0, bool loop = true);
+    void   stopArrangerPlayback();
+    void   setArrangerLoop(bool loop);
+    bool   isArrangerLoop() const;
+    bool   isArrangerPlaying() const;
+    int    getArrangerCurrentStep() const;
+    void   exitPlaylistMode();
+
+    bool   renderSongOffline(const OfflineRenderSpec& spec,
+                             juce::AudioBuffer<float>& outBuffer,
+                             std::string& errorOut,
+                             std::function<void(float)> progressCb = nullptr,
+                             std::atomic<bool>* cancelFlag = nullptr) const;
+
     // Direct subsystem access for unit tests
     SampleMemory& getMemory() { return memory_; }
     Sequencer& getSequencer() { return sequencer_; }

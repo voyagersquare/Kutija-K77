@@ -27,7 +27,7 @@ private:
 
     juce::TextButton   btnAudioMidi_{"Audio / MIDI"};
     juce::TextButton   btnImportAudio_{"Import Audio"};
-    juce::TextButton   btnExportWav_{"Export WAV"};
+    juce::TextButton   btnExportWav_{"Export..."};
     juce::TextButton   btnLoadCard_{"Load Card"};
     juce::TextButton   btnSaveCard_{"Save Card"};
     juce::TextButton   btnPcAudio_{"PC Audio"};

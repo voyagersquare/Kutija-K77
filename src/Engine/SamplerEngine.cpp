@@ -47,6 +47,7 @@ void SamplerEngine::resetEmpty() {
     for (int s = 0; s < kNumSongs; ++s) {
         sequencer_.clearSong(s);
     }
+    sequencer_.clearArranger();
     for (int i = 0; i < kTotalPads; ++i) {
         pads_[static_cast<size_t>(i)] = PadParams{};
     }
@@ -81,6 +82,7 @@ void SamplerEngine::resetFactoryDemo() {
     std::lock_guard<std::mutex> lock(mutex_);
     stopAllVoices();
     sequencer_.stop();
+    sequencer_.clearArranger();
     sequencer_.selectSong(0);
     sequencer_.setPlaylistMode(false);
     songRecArmed_ = false;
@@ -829,6 +831,9 @@ void SamplerEngine::pressButton(const std::string& id) {
             songRecArmed_ = false;
             sequencer_.startPlayback(true, true);
             transientUntilSec_ = 0.0;
+        } else if (mode_ == OperatingMode::Playlist && sequencer_.getArrangerUsedCount() > 0) {
+            sequencer_.startArrangerPlayback(0, sequencer_.isArrangerLoop());
+            transientUntilSec_ = 0.0;
         } else {
             // Plays once by default; holding LOOP/MARK + SONG PLAY/STOP (or pressing LOOP/MARK during play) loops continuously!
             sequencer_.startPlayback(false, loopMarkHeld_);
@@ -847,8 +852,8 @@ void SamplerEngine::pressButton(const std::string& id) {
         mode_ = next ? OperatingMode::Playlist : OperatingMode::Normal;
         sequencer_.setPlaylistMode(next);
         setTransientDisplay(next ? "PL-on " : "PL-oFF",
-                            next ? "PLAYLIST ON: Hold Pads 1-8 to play Songs 1-8 | LOOP/MARK = Hold/Loop mode"
-                                 : "Exited Playlist Mode", 1.8);
+                            next ? "PLAYLIST ON: Song Arranger opened! Right-click step = Song 1-8 | Shift+Click = Erase | Pads 1-8 = Live DJ"
+                                 : "Exited Playlist Mode", 2.0);
         return;
     }
     if (id == "tap_bpm") {
@@ -1856,8 +1861,10 @@ HardwareUiSnapshot SamplerEngine::getSnapshot() const {
     snap.grade           = samplingGrade_;
     snap.mode            = mode_;
     snap.bpm             = sequencer_.getBpm();
-    snap.currentMeasure  = sequencer_.getCurrentMeasure();
-    snap.currentBeat     = sequencer_.getCurrentBeat();
+    snap.currentMeasure      = sequencer_.getCurrentMeasure();
+    snap.currentBeat         = sequencer_.getCurrentBeat();
+    snap.arrangerPlaying     = sequencer_.isArrangerPlaying();
+    snap.arrangerCurrentStep = sequencer_.getArrangerCurrentStep();
 
     snap.leds.effectA       = !effectBankB_;
     snap.leds.effectB       = effectBankB_;
@@ -1900,6 +1907,405 @@ HardwareUiSnapshot SamplerEngine::getSnapshot() const {
     }
 
     return snap;
+}
+
+// ============================================================================
+// 256-Step Song Arranger API (thread-safe) & Offline Song Renderer
+// ============================================================================
+
+void SamplerEngine::setArrangerStep(int stepIdx, int songIdx) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    sequencer_.setArrangerStep(stepIdx, songIdx);
+}
+
+int SamplerEngine::getArrangerStep(int stepIdx) const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return sequencer_.getArrangerStep(stepIdx);
+}
+
+std::array<int, kArrangerSteps> SamplerEngine::getArrangerSteps() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return sequencer_.getArrangerSteps();
+}
+
+void SamplerEngine::clearArranger() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    const bool wasPlaying = sequencer_.isArrangerPlaying();
+    sequencer_.clearArranger();
+    if (wasPlaying) stopAllVoices();
+}
+
+int SamplerEngine::getArrangerUsedCount() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return sequencer_.getArrangerUsedCount();
+}
+
+double SamplerEngine::getArrangerDurationSeconds() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return sequencer_.getArrangerDurationSeconds();
+}
+
+double SamplerEngine::getSongDurationSeconds(int songIdx) const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return sequencer_.getSongDurationSeconds(songIdx);
+}
+
+SamplerEngine::SongSummary SamplerEngine::getSongSummary(int songIdx) const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    const int idx = std::clamp(songIdx, 0, kNumSongs - 1);
+    const auto& s = sequencer_.getSong(idx);
+    SongSummary sum;
+    sum.songIndex       = idx;
+    sum.barLength       = s.barLength;
+    sum.beatsPerBar     = s.beatsPerBar;
+    sum.bpm             = s.bpm;
+    sum.eventCount      = static_cast<int>(s.events.size());
+    sum.durationSeconds = sequencer_.getSongDurationSeconds(idx);
+    return sum;
+}
+
+bool SamplerEngine::startArrangerPlayback(int startStep, bool loop) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (sequencer_.isPlaying()) {
+        sequencer_.stop();
+        stopAllVoices();
+    }
+    songRecArmed_ = false;
+    const bool ok = sequencer_.startArrangerPlayback(startStep, loop);
+    if (ok) {
+        effects_.setBpm(sequencer_.getBpm());
+        transientUntilSec_ = 0.0;
+    }
+    return ok;
+}
+
+void SamplerEngine::stopArrangerPlayback() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (sequencer_.isArrangerPlaying() || sequencer_.isPlaying()) {
+        sequencer_.stop();
+        stopAllVoices();
+    }
+}
+
+void SamplerEngine::setArrangerLoop(bool loop) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    sequencer_.setArrangerLoop(loop);
+}
+
+bool SamplerEngine::isArrangerLoop() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return sequencer_.isArrangerLoop();
+}
+
+bool SamplerEngine::isArrangerPlaying() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return sequencer_.isArrangerPlaying();
+}
+
+int SamplerEngine::getArrangerCurrentStep() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return sequencer_.getArrangerCurrentStep();
+}
+
+void SamplerEngine::exitPlaylistMode() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (sequencer_.isPlaying()) {
+        sequencer_.stop();
+        stopAllVoices();
+    }
+    songRecArmed_ = false;
+    playlistPadHeld_.fill(false);
+    if (mode_ == OperatingMode::Playlist) {
+        mode_ = OperatingMode::Normal;
+    }
+    sequencer_.setPlaylistMode(false);
+}
+
+bool SamplerEngine::renderSongOffline(const OfflineRenderSpec& spec,
+                                      juce::AudioBuffer<float>& outBuffer,
+                                      std::string& errorOut,
+                                      std::function<void(float)> progressCb,
+                                      std::atomic<bool>* cancelFlag) const {
+    // 1. Take a fast, thread-safe snapshot of all engine state so live audio never blocks
+    std::array<std::shared_ptr<const SampleSlot>, kMaxSampleSlots> slotsSnap;
+    std::array<PadParams, kTotalPads> padsSnap;
+    std::array<SongData, kNumSongs> songsSnap;
+    std::array<int, kArrangerSteps> arrSnap{};
+    EffectType fxTypeSnap = EffectType::Reverb;
+    bool fxOnSnap = false;
+    bool fxSyncSnap = false;
+    float fxEdit1Snap = 0.5f;
+    float fxEdit2Snap = 0.5f;
+    float outLevelSnap = 0.85f;
+    bool dac18Snap = true;
+
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        for (int i = 0; i < kMaxSampleSlots; ++i) {
+            slotsSnap[static_cast<size_t>(i)] = memory_.getSlot(i);
+        }
+        padsSnap = pads_;
+        for (int i = 0; i < kNumSongs; ++i) {
+            songsSnap[static_cast<size_t>(i)] = sequencer_.getSong(i);
+            songsSnap[static_cast<size_t>(i)].clickVolume = 0; // Never bake metronome click into export!
+        }
+        arrSnap = sequencer_.getArrangerSteps();
+        fxTypeSnap  = effects_.getEffectType();
+        fxOnSnap    = effectOn_;
+        fxSyncSnap  = effectSync_;
+        fxEdit1Snap = effects_.getEdit1();
+        fxEdit2Snap = effects_.getEdit2();
+        outLevelSnap = outputLevel_;
+        dac18Snap    = vintageDac18Bit_;
+    }
+
+    const double sr = std::clamp(spec.sampleRate, 8000.0, 96000.0);
+    const double tailSec = std::clamp(spec.tailSeconds, 0.0, 10.0);
+
+    // 2. Build offline Sequencer configured for either 256-step Arranger or Single Song
+    Sequencer offSeq;
+    offSeq.prepare(sr);
+    for (int i = 0; i < kNumSongs; ++i) {
+        offSeq.getSong(i) = songsSnap[static_cast<size_t>(i)];
+    }
+
+    double songDurSec = 0.0;
+    if (spec.useArranger) {
+        offSeq.setArrangerSteps(arrSnap);
+        if (offSeq.getArrangerUsedCount() <= 0) {
+            errorOut = "Song Arranger is empty. Add at least one step (right-click a step to pick SONG 1-8).";
+            return false;
+        }
+        songDurSec = offSeq.getArrangerDurationSeconds();
+        if (!offSeq.startArrangerPlayback(0, false)) {
+            errorOut = "Failed to start offline Arranger render.";
+            return false;
+        }
+    } else {
+        const int sIdx = std::clamp(spec.songIndex, 0, kNumSongs - 1);
+        offSeq.selectSong(sIdx);
+        songDurSec = offSeq.getSongDurationSeconds(sIdx);
+        offSeq.startPlayback(false, false);
+    }
+
+    const int64_t songFrames = std::max<int64_t>(1, static_cast<int64_t>(std::ceil(songDurSec * sr)));
+    const int64_t tailFrames = static_cast<int64_t>(std::round(tailSec * sr));
+    const int64_t totalFrames64 = songFrames + tailFrames;
+    // Cap at 60 minutes to guard against accidental huge allocation
+    if (totalFrames64 <= 0 || totalFrames64 > static_cast<int64_t>(sr * 3600.0)) {
+        errorOut = "Song duration exceeds maximum export limit (60 minutes).";
+        return false;
+    }
+    const int totalFrames = static_cast<int>(totalFrames64);
+
+    // 3. Local voice bank + local EffectsProcessor (exact parity with live SamplerEngine::processAudio)
+    std::array<Voice, kMaxVoicesMono> offVoices;
+    uint64_t offVoiceCounter = 0;
+
+    auto offActiveVoiceSlots = [&]() -> int {
+        int c = 0;
+        for (const auto& v : offVoices) if (v.active) c += (v.isStereo ? 2 : 1);
+        return c;
+    };
+
+    auto offAllocateVoice = [&](int globalPadIdx, uint8_t velocity) {
+        if (globalPadIdx < 0 || globalPadIdx >= kTotalPads) return;
+        const auto& p = padsSnap[static_cast<size_t>(globalPadIdx)];
+        if (p.sampleIndex < 0 || p.sampleIndex >= kMaxSampleSlots) return;
+        const auto& sample = slotsSnap[static_cast<size_t>(p.sampleIndex)];
+        if (!sample || !sample->occupied || sample->numFrames() <= 0) return;
+
+        for (auto& v : offVoices) {
+            if (v.active && v.padIndex == globalPadIdx) v.active = false;
+        }
+
+        const int neededSlots = sample->isStereo ? 2 : 1;
+        while (offActiveVoiceSlots() + neededSlots > kMaxVoicesMono) {
+            int oldestIdx = -1;
+            uint64_t oldestAge = UINT64_MAX;
+            for (int i = 0; i < kMaxVoicesMono; ++i) {
+                if (offVoices[static_cast<size_t>(i)].active && offVoices[static_cast<size_t>(i)].age < oldestAge) {
+                    oldestAge = offVoices[static_cast<size_t>(i)].age;
+                    oldestIdx = i;
+                }
+            }
+            if (oldestIdx < 0) break;
+            offVoices[static_cast<size_t>(oldestIdx)].active = false;
+        }
+
+        int freeIdx = -1;
+        for (int i = 0; i < kMaxVoicesMono; ++i) {
+            if (!offVoices[static_cast<size_t>(i)].active) {
+                freeIdx = i;
+                break;
+            }
+        }
+        if (freeIdx < 0) return;
+
+        const int totalSampleFrames = sample->numFrames();
+        const int sFrame = std::clamp(p.startSample + p.offsetSamples, 0, std::max(0, totalSampleFrames - 1));
+        const int eFrame = (p.endSample <= 0 || p.endSample > totalSampleFrames)
+                               ? totalSampleFrames
+                               : std::clamp(p.endSample, sFrame + 1, totalSampleFrames);
+
+        const float pan01 = (static_cast<float>(p.pan) + 15.0f) / 30.0f;
+        const float lvl   = static_cast<float>(p.level) / 100.0f;
+        const float velG  = 0.30f + 0.70f * (static_cast<float>(velocity) / 127.0f);
+
+        Voice& v = offVoices[static_cast<size_t>(freeIdx)];
+        v.active     = true;
+        v.padIndex   = globalPadIdx;
+        v.slotIndex  = p.sampleIndex;
+        v.isStereo   = sample->isStereo;
+        v.startFrame = static_cast<double>(sFrame);
+        v.endFrame   = static_cast<double>(eFrame);
+        v.reverse    = p.reverse;
+        v.playPos    = p.reverse ? (v.endFrame - 1.0) : v.startFrame;
+        v.looping    = p.loopPlayback;
+        v.gateMode   = p.gateMode;
+        v.fxEnabled  = p.effectEnabled;
+        v.velocity   = velG;
+        v.gainL      = lvl * velG * std::cos(pan01 * 1.5707963f) * 1.414f;
+        v.gainR      = lvl * velG * std::sin(pan01 * 1.5707963f) * 1.414f;
+        v.age        = ++offVoiceCounter;
+        v.sample     = sample;
+    };
+
+    offSeq.setPadCallback([&](int padIdx, uint8_t vel, bool isNoteOn) {
+        if (isNoteOn) {
+            offAllocateVoice(padIdx, vel);
+        } else {
+            for (auto& v : offVoices) {
+                if (v.active && v.padIndex == padIdx && v.gateMode) {
+                    v.active = false;
+                }
+            }
+        }
+    });
+
+    EffectsProcessor offFx;
+    offFx.prepare(sr);
+    offFx.setEffectType(fxTypeSnap);
+    offFx.setEnabled(spec.includeFx && fxOnSnap);
+    offFx.setSyncEnabled(fxSyncSnap);
+    offFx.setEdit1(fxEdit1Snap);
+    offFx.setEdit2(fxEdit2Snap);
+    offFx.setBpm(offSeq.getBpm());
+
+    juce::AudioBuffer<float> stereoBuf(2, totalFrames);
+    stereoBuf.clear();
+    float* outL = stereoBuf.getWritePointer(0);
+    float* outR = stereoBuf.getWritePointer(1);
+
+    const float outGainLin = outLevelSnap * 1.25f;
+    const bool useDac18 = spec.includeVintageDac && dac18Snap;
+    float peakVal = 0.0f;
+
+    // 4. Sample-accurate offline render loop
+    for (int f = 0; f < totalFrames; ++f) {
+        if ((f & 4095) == 0) {
+            if (cancelFlag && cancelFlag->load(std::memory_order_relaxed)) {
+                errorOut = "Export canceled by user.";
+                return false;
+            }
+            if (progressCb) {
+                progressCb(static_cast<float>(f) / static_cast<float>(totalFrames));
+            }
+            offFx.setBpm(offSeq.getBpm());
+        }
+
+        if (offSeq.isPlaying()) {
+            (void)offSeq.processSample();
+            // After song finishes, release any looping voices so the tail decays cleanly
+            if (!offSeq.isPlaying()) {
+                for (auto& v : offVoices) {
+                    if (v.active && v.looping) v.looping = false;
+                }
+            }
+        }
+
+        float fxBusL = 0.0f, fxBusR = 0.0f;
+        float dryBusL = 0.0f, dryBusR = 0.0f;
+
+        for (auto& v : offVoices) {
+            if (!v.active || !v.sample || !v.sample->occupied) continue;
+
+            double pitchMul = 1.0;
+            bool voiceFxEnabled = false;
+            if (v.padIndex >= 0 && v.padIndex < kTotalPads) {
+                const auto& p = padsSnap[static_cast<size_t>(v.padIndex)];
+                const double semis = static_cast<double>(p.tuningSemitones) + static_cast<double>(p.tuningCents) / 100.0;
+                pitchMul = std::pow(2.0, semis / 12.0);
+                voiceFxEnabled = p.effectEnabled;
+            }
+            const double step = (v.sample->sampleRate / sr) * pitchMul;
+            const int sampleFrames = v.sample->numFrames();
+            const int i0 = std::clamp(static_cast<int>(v.playPos), 0, sampleFrames - 1);
+            const int i1 = std::clamp(i0 + 1, 0, sampleFrames - 1);
+            const float frac = static_cast<float>(v.playPos - std::floor(v.playPos));
+
+            const float* ch0 = v.sample->audio.getReadPointer(0);
+            const float* ch1 = (v.sample->numChannels() > 1) ? v.sample->audio.getReadPointer(1) : ch0;
+            const float sL = (ch0[i0] + frac * (ch0[i1] - ch0[i0])) * v.gainL;
+            const float sR = (ch1[i0] + frac * (ch1[i1] - ch1[i0])) * v.gainR;
+
+            if (voiceFxEnabled) {
+                fxBusL += sL;
+                fxBusR += sR;
+            } else {
+                dryBusL += sL;
+                dryBusR += sR;
+            }
+
+            if (v.reverse) {
+                v.playPos -= step;
+                if (v.playPos < v.startFrame) {
+                    if (v.looping) v.playPos = v.endFrame - 1.0;
+                    else v.active = false;
+                }
+            } else {
+                v.playPos += step;
+                if (v.playPos >= v.endFrame) {
+                    if (v.looping) v.playPos = v.startFrame;
+                    else v.active = false;
+                }
+            }
+        }
+
+        offFx.processSample(fxBusL, fxBusR);
+
+        const float mixL = SampleMemory::process18BitDAC((dryBusL + fxBusL) * outGainLin, useDac18);
+        const float mixR = SampleMemory::process18BitDAC((dryBusR + fxBusR) * outGainLin, useDac18);
+
+        outL[f] = mixL;
+        outR[f] = mixR;
+        peakVal = std::max(peakVal, std::max(std::abs(mixL), std::abs(mixR)));
+    }
+
+    // 5. Optional peak normalization to -0.3 dBFS (0.96605) & final hard clip safety
+    float gainNorm = 1.0f;
+    if (spec.normalize && peakVal > 1e-5f) {
+        gainNorm = 0.96605f / peakVal;
+    }
+
+    if (spec.mono) {
+        outBuffer.setSize(1, totalFrames, false, false, true);
+        float* m = outBuffer.getWritePointer(0);
+        for (int f = 0; f < totalFrames; ++f) {
+            m[f] = std::clamp(0.5f * (outL[f] + outR[f]) * gainNorm, -1.0f, 1.0f);
+        }
+    } else {
+        outBuffer.setSize(2, totalFrames, false, false, true);
+        float* dL = outBuffer.getWritePointer(0);
+        float* dR = outBuffer.getWritePointer(1);
+        for (int f = 0; f < totalFrames; ++f) {
+            dL[f] = std::clamp(outL[f] * gainNorm, -1.0f, 1.0f);
+            dR[f] = std::clamp(outR[f] * gainNorm, -1.0f, 1.0f);
+        }
+    }
+
+    if (progressCb) progressCb(1.0f);
+    return true;
 }
 
 } // namespace k77
