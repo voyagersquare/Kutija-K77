@@ -68,6 +68,7 @@ void Sequencer::stop() {
     currentBeat_ = 1;
     queuedPlaylistSong_ = -1;
     clickEnv_ = 0.0f;
+    for (auto& ev : getCurrentSong().events) ev.skipOnce = false;
 }
 
 void Sequencer::setPlaylistMode(bool on) {
@@ -139,7 +140,10 @@ void Sequencer::recordPadEvent(int padIndex, uint8_t velocity, bool isNoteOn) {
     if (getTotalEventCount() >= kMaxSeqEvents) return;
 
     auto& song = getCurrentSong();
+    const int64_t total = std::max<int64_t>(kPpqn, song.totalTicks());
     int64_t tick = 0;
+    bool shouldSkipOnce = false;
+
     if (inPreCount_) {
         // Capture slightly early downbeat hits (within the last 16th-note of pre-count) onto Measure 1 Beat 1!
         const double totalPreTicks = static_cast<double>(preCountTotalBeats_ * kPpqn);
@@ -147,15 +151,37 @@ void Sequencer::recordPadEvent(int padIndex, uint8_t velocity, bool isNoteOn) {
             return;
         }
         tick = 0;
+        shouldSkipOnce = true; // Already heard live; don't re-trigger 10ms later at tick 0!
     } else {
         tick = applyQuantizeAndSwing(static_cast<int64_t>(std::round(tickPos_)), song);
+        // If quantization/rounding placed the event ahead of the current playhead (within 1 beat, including loop wrap),
+        // skip firing it on THIS pass because the user already heard the live pad trigger!
+        const int64_t refTick = std::max<int64_t>(0, lastTick_);
+        const int64_t forwardDist = (tick - refTick + total) % total;
+        if ((tick > lastTick_ && (tick - lastTick_) <= kPpqn) ||
+            (forwardDist > 0 && forwardDist <= kPpqn)) {
+            shouldSkipOnce = true;
+        }
+    }
+
+    const int clampedPad = std::clamp(padIndex, 0, kTotalPads - 1);
+    const uint8_t clampedVel = std::clamp<uint8_t>(velocity, 1, 127);
+
+    // Avoid stacking duplicate events on the exact same tick & pad
+    for (auto& existing : song.events) {
+        if (existing.tick == tick && existing.padIndex == clampedPad && existing.isNoteOn == isNoteOn) {
+            existing.velocity = clampedVel;
+            if (shouldSkipOnce) existing.skipOnce = true;
+            return;
+        }
     }
 
     SongEvent ev;
     ev.tick     = tick;
-    ev.padIndex = std::clamp(padIndex, 0, kTotalPads - 1);
-    ev.velocity = std::clamp<uint8_t>(velocity, 1, 127);
+    ev.padIndex = clampedPad;
+    ev.velocity = clampedVel;
     ev.isNoteOn = isNoteOn;
+    ev.skipOnce = shouldSkipOnce;
 
     song.events.push_back(ev);
     std::stable_sort(song.events.begin(), song.events.end(),
@@ -357,8 +383,12 @@ void Sequencer::fireEventsInTickRange(int64_t fromTick, int64_t toTick) {
     }
 
     if (!padCallback_) return;
-    for (const auto& ev : events) {
+    for (auto& ev : events) {
         if (ev.tick > fromTick && ev.tick <= toTick) {
+            if (ev.skipOnce) {
+                ev.skipOnce = false;
+                continue;
+            }
             padCallback_(ev.padIndex, ev.velocity, ev.isNoteOn);
         }
     }

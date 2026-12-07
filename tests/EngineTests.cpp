@@ -404,6 +404,44 @@ int main() {
               "Pre-Count (-1.1..-1.4) transitions cleanly to 1.1 with LOUD beat 1 + 3 softer clicks every bar");
     }
 
+    // 15. Test Zero Double-Triggering during live SONG REC when a pad hit quantizes forward!
+    {
+        Sequencer seq;
+        seq.prepare(44100.0);
+        seq.clearSong(0);
+        auto& s = seq.getSong(0);
+        s.bpm = 120.0;        // 22050 samples per beat, 96 PPQN -> 229.6875 samples/tick
+        s.beatsPerBar = 4;
+        s.barLength = 1;      // 1 bar = 4 beats = 88200 samples
+        s.preCount = 0;
+        s.quantize = QuantizeMode::Q_16;
+
+        int seqTriggeredOnThisPass = 0;
+        int seqTriggeredOnNextLoop = 0;
+        bool inSecondLoop = false;
+        seq.setPadCallback([&](int padIdx, uint8_t, bool isNoteOn) {
+            if (padIdx == 0 && isNoteOn) {
+                if (!inSecondLoop) ++seqTriggeredOnThisPass;
+                else               ++seqTriggeredOnNextLoop;
+            }
+        });
+
+        seq.startPlayback(true);
+        // Advance to just BEFORE beat 2 (tick ~91, quantizes forward to tick 96!)
+        for (int n = 0; n < 20900; ++n) seq.processSample();
+        seq.recordPadEvent(0, 120, true); // Live hit quantized forward to tick 96
+
+        // Finish pass 1 (crossing tick 96 through end of bar) -> MUST NOT double-trigger!
+        for (int n = 20900; n < 88200; ++n) seq.processSample();
+
+        // Now run pass 2 (full bar) -> MUST trigger exactly once on quantized beat 2!
+        inSecondLoop = true;
+        for (int n = 0; n < 88200; ++n) seq.processSample();
+
+        check(seqTriggeredOnThisPass == 0 && seqTriggeredOnNextLoop == 1,
+              "Live SONG REC forward-quantized pad hit does NOT double-trigger and plays cleanly on next loop");
+    }
+
     std::cout << "\n=== Kutija K-77 Test Summary: " << gPassed << " passed, " << gFailed << " failed ===\n";
     return (gFailed == 0) ? 0 : 1;
 }

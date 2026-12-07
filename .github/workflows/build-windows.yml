@@ -49,12 +49,12 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         shell: pwsh
         run: |
-          $tag = if ("${{ github.ref }}".StartsWith("refs/tags/")) { "${{ github.ref_name }}" } else { "v1.6.2" }
+          $tag = if ("${{ github.ref }}".StartsWith("refs/tags/")) { "${{ github.ref_name }}" } else { "v1.6.3" }
           gh release view $tag 2>$null
           if ($LASTEXITCODE -eq 0) {
             gh release upload $tag dist/KutijaK77.exe dist/KutijaK77-Windows-x64.zip --clobber
           } else {
             gh release create $tag dist/KutijaK77.exe dist/KutijaK77-Windows-x64.zip `
-              --title "Kutija K-77 $tag (Fixed Pre-Count & Accented Metronome)" `
-              --notes "Samostalni Windows x64 program **Kutija K-77 $tag**: potpuno ispravljen algoritam za **Pre-Count** i **Metronom** — točan odbrojavajući Pre-Count (-011, -012, -013, -014), naglašeni glasniji klik na 1. dobi (1760 Hz) + 3 tiša klika (2., 3., 4. doba), besprijekoran prijelaz ravno na **1.1** (0011) bez kašnjenja ili duplog klika, uz hvatanje blago ranih udaraca na 1.1."
+              --title "Kutija K-77 $tag (Fixed Double-Trigger During Song Recording)" `
+              --notes "Samostalni Windows x64 program **Kutija K-77 $tag**: ispravljen problem duplanja zvuka (flam / dvostruko okidanje) pri udaranju padova uživo tijekom snimanja u sekvencer (**SONG REC**), kada je Quantize pomicao notu unaprijed pa ju je playhead odmah ponovno okidao; uz ispravljeni Pre-Count, naglašeni Metronom i desni klik (HOLD)."
           }

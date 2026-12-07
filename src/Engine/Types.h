@@ -209,6 +209,7 @@ struct SongEvent {
     int     padIndex = 0;      // 0..23
     uint8_t velocity = 110;    // 1..127
     bool    isNoteOn = true;   // true = press, false = release (for GATE mode)
+    bool    skipOnce = false;  // Runtime-only: avoids double-trigger when live rec quantizes forward
 };
 
 struct SongData {
