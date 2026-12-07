@@ -346,6 +346,64 @@ int main() {
               "Holding DELETE + PAD during Song playback erases wrong notes in real time without touching other pads");
     }
 
+    // 14. Test Sample-Exact Pre-Count (1 bar) & Accented Metronome (LOUD beat 1 + 3 softer beats, starting cleanly on 1.1)
+    {
+        Sequencer seq;
+        seq.prepare(44100.0);
+        seq.clearSong(0);
+        auto& s = seq.getSong(0);
+        s.bpm = 120.0;       // Exactly 22050 samples per beat!
+        s.beatsPerBar = 4;
+        s.barLength = 2;
+        s.preCount = 1;
+        s.clickVolume = 8;
+
+        seq.startPlayback(true);
+        const int beatSamples = 22050;
+        const int totalBeats  = 12; // 4 pre-count + 4 bar 1 + 4 bar 2
+        std::vector<float> beatPeaks(totalBeats, 0.0f);
+        std::vector<int>   beatMeasures(totalBeats, 0);
+        std::vector<int>   beatNumbers(totalBeats, 0);
+
+        for (int b = 0; b < totalBeats; ++b) {
+            float pk = 0.0f;
+            for (int n = 0; n < beatSamples; ++n) {
+                const float c = seq.processSample();
+                if (n == 10) {
+                    beatMeasures[static_cast<size_t>(b)] = seq.getCurrentMeasure();
+                    beatNumbers[static_cast<size_t>(b)]  = seq.getCurrentBeat();
+                }
+                // Check peak in first 1000 samples (click onset right at start of each beat!)
+                if (n < 1000) pk = std::max(pk, std::abs(c));
+            }
+            beatPeaks[static_cast<size_t>(b)] = pk;
+        }
+
+        // Verify Pre-Count (-1.1..-1.4), then Bar 1 (1.1..1.4), then Bar 2 (2.1..2.4)
+        bool measuresOk =
+            (beatMeasures[0] == -1 && beatNumbers[0] == 1) &&
+            (beatMeasures[3] == -1 && beatNumbers[3] == 4) &&
+            (beatMeasures[4] ==  1 && beatNumbers[4] == 1) &&
+            (beatMeasures[7] ==  1 && beatNumbers[7] == 4) &&
+            (beatMeasures[8] ==  2 && beatNumbers[8] == 1);
+
+        // Verify EVERY beat 1 (indices 0, 4, 8) is LOUD (> 1.8x softer beats) and beats 2..4 are clearly audible & softer!
+        bool clicksOk = true;
+        for (int b = 0; b < totalBeats; ++b) {
+            const bool isDownbeat = (b % 4) == 0;
+            if (isDownbeat) {
+                if (beatPeaks[static_cast<size_t>(b)] < 0.30f) clicksOk = false;
+            } else {
+                if (beatPeaks[static_cast<size_t>(b)] < 0.10f ||
+                    beatPeaks[static_cast<size_t>(b)] > beatPeaks[static_cast<size_t>((b / 4) * 4)] * 0.60f) {
+                    clicksOk = false;
+                }
+            }
+        }
+        check(measuresOk && clicksOk,
+              "Pre-Count (-1.1..-1.4) transitions cleanly to 1.1 with LOUD beat 1 + 3 softer clicks every bar");
+    }
+
     std::cout << "\n=== Kutija K-77 Test Summary: " << gPassed << " passed, " << gFailed << " failed ===\n";
     return (gFailed == 0) ? 0 : 1;
 }

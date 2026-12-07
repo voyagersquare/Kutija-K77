@@ -736,7 +736,7 @@ void SamplerEngine::pressButton(const std::string& id) {
             sequencer_.stop();
         } else {
             sequencer_.startPlayback(true);
-            setTransientDisplay("SrEC  ", "Song Recording (Song " + std::to_string(sequencer_.getCurrentSongIndex() + 1) + ")", 1.4);
+            transientUntilSec_ = 0.0;
         }
         return;
     }
@@ -1540,12 +1540,18 @@ std::string SamplerEngine::buildDisplay6Unlocked() const {
         }
     }
 
-    // Default / Sequencer Playing Display: "0011-1" (Measure[3] Beat[1] - Song[1]) when playing, or BPM!
+    // Default / Sequencer Playing Display: Pre-Count ("-011-1") or Measure[3] Beat[1] - Song[1] ("0011-1")
     if (sequencer_.isPlaying()) {
         std::ostringstream oss;
-        oss << std::setw(3) << std::setfill('0') << std::min(999, sequencer_.getCurrentMeasure())
-            << std::min(9, sequencer_.getCurrentBeat())
-            << "-" << (sequencer_.getCurrentSongIndex() + 1);
+        if (sequencer_.isInPreCount()) {
+            const int barsLeft = std::clamp(std::abs(sequencer_.getCurrentMeasure()), 1, 9);
+            oss << "-0" << barsLeft << std::clamp(sequencer_.getCurrentBeat(), 1, 9)
+                << "-" << (sequencer_.getCurrentSongIndex() + 1);
+        } else {
+            oss << std::setw(3) << std::setfill('0') << std::clamp(sequencer_.getCurrentMeasure(), 1, 999)
+                << std::clamp(sequencer_.getCurrentBeat(), 1, 9)
+                << "-" << (sequencer_.getCurrentSongIndex() + 1);
+        }
         return oss.str();
     }
 
@@ -1559,6 +1565,16 @@ std::string SamplerEngine::buildDisplay6Unlocked() const {
 std::string SamplerEngine::buildStatusHintUnlocked() const {
     if (elapsedSec_ < transientUntilSec_ && !transientHint_.empty())
         return transientHint_;
+
+    if (sequencer_.isPlaying() && sequencer_.isInPreCount()) {
+        std::ostringstream oss;
+        oss << "PRE-COUNT  Bar " << sequencer_.getCurrentMeasure()
+            << " · Beat " << sequencer_.getCurrentBeat()
+            << "  |  BPM: " << std::fixed << std::setprecision(1) << sequencer_.getBpm()
+            << "  |  Song " << (sequencer_.getCurrentSongIndex() + 1)
+            << "  |  Get ready for Measure 1 Beat 1!";
+        return oss.str();
+    }
 
     if (mode_ == OperatingMode::SamplingStandby) {
         std::ostringstream oss;

@@ -86,17 +86,21 @@ private:
     bool   playlistLoop_  = false;
     int    queuedPlaylistSong_ = -1;
 
-    double tickPos_       = 0.0;
-    int64_t lastTick_     = -1;
-    double preCountTicksRemaining_ = 0.0;
+    double  tickPos_            = 0.0;
+    int64_t lastTick_           = -1;
+    int64_t lastBeatPlayed_     = -1;
+    double  preCountPosTicks_   = 0.0;
+    int     preCountLastBeat_   = -1;
+    int     preCountTotalBeats_ = 0;
 
     int currentMeasure_   = 1;
     int currentBeat_      = 1;
 
     // Metronome click synth state
-    float clickEnv_       = 0.0f;
+    float  clickEnv_      = 0.0f;
+    float  clickGain_     = 1.0f;
     double clickPhase_    = 0.0;
-    double clickFreq_     = 1400.0;
+    double clickFreq_     = 1760.0;
 
     // Tap BPM history
     std::array<double, 4> tapTimes_{};
