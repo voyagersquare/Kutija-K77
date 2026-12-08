@@ -47,15 +47,11 @@ VersionInfoProductName={#MyAppName}
 VersionInfoDescription={#MyAppName} Windows 11 Installer
 
 [Languages]
-Name: "croatian"; MessagesFile: "compiler:Languages\Croatian.isl"
-Name: "english";  MessagesFile: "compiler:Default.isl"
+Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [CustomMessages]
-croatian.CreateDesktopIcon=Stvori ikonu na radnoj površini (Desktop)
-english.CreateDesktopIcon=Create a &desktop icon
-croatian.AssocSmartMedia=Poveži .k77card datoteke (Virtual SmartMedia kartice) s programom Kutija K-77
+english.CreateDesktopIcon=Create a &desktop icon (Radna površina)
 english.AssocSmartMedia=Associate .k77card files (Virtual SmartMedia Cards) with Kutija K-77
-croatian.LaunchApp=Pokreni {#MyAppName}
 english.LaunchApp=Launch {#MyAppName}
 
 [Tasks]
