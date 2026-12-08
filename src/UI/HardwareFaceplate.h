@@ -75,6 +75,7 @@ private:
     juce::Image baseImg_;
     juce::Image selectorKnobImg_;
     juce::Image potKnobImg_;
+    juce::Image appBadgeImg_;
 
     float aspect_ = 1.45f;
     juce::Rectangle<float> ledWindowNorm_;

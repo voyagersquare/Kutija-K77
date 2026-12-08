@@ -26,21 +26,38 @@ jobs:
       - name: Run DSP & Engine Unit Tests
         run: .\build\KutijaK77_Tests_artefacts\Release\KutijaK77_Tests.exe
 
-      - name: Package Standalone Windows Release
+      - name: Package Standalone Windows Release & Build Windows 11 Installer
         shell: pwsh
         run: |
+          $ver = "1.9.0"
           New-Item -ItemType Directory -Force -Path dist/KutijaK77-Windows-x64 | Out-Null
           Copy-Item "build/KutijaK77_artefacts/Release/Kutija K-77.exe" "dist/KutijaK77-Windows-x64/KutijaK77.exe"
           Copy-Item "build/KutijaK77_artefacts/Release/Kutija K-77.exe" "dist/KutijaK77.exe"
+          Copy-Item "assets/ui/app_icon.ico" "dist/KutijaK77-Windows-x64/app_icon.ico"
           Copy-Item "docs/SPECIFICATION.md" "dist/KutijaK77-Windows-x64/SPECIFICATION.md"
           Copy-Item "README.md" "dist/KutijaK77-Windows-x64/README.md"
           Compress-Archive -Path "dist/KutijaK77-Windows-x64/*" -DestinationPath "dist/KutijaK77-Windows-x64.zip" -Force
 
-      - name: Upload KutijaK77.exe Artifact
+          # Locate Inno Setup 6 compiler (preinstalled on windows-latest; install via choco if absent)
+          $iscc = Get-Command iscc -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source
+          if (-not $iscc -and (Test-Path "C:\Program Files (x86)\Inno Setup 6\ISCC.exe")) {
+            $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          }
+          if (-not $iscc) {
+            choco install innosetup -y --no-progress
+            $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          }
+          & $iscc "/DMyAppVersion=$ver" "installer\KutijaK77.iss"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-ChildItem dist/
+
+      - name: Upload KutijaK77 Installer & Portable Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: KutijaK77-Windows-x64
-          path: dist/KutijaK77-Windows-x64.zip
+          name: KutijaK77-Windows11-x64
+          path: |
+            dist/KutijaK77-Setup-v1.9.0.exe
+            dist/KutijaK77-Windows-x64.zip
           retention-days: 90
 
       - name: Publish Direct Download GitHub Release
@@ -49,12 +66,12 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         shell: pwsh
         run: |
-          $tag = if ("${{ github.ref }}".StartsWith("refs/tags/")) { "${{ github.ref_name }}" } else { "v1.8.1" }
+          $tag = if ("${{ github.ref }}".StartsWith("refs/tags/")) { "${{ github.ref_name }}" } else { "v1.9.0" }
           gh release view $tag 2>$null
           if ($LASTEXITCODE -eq 0) {
-            gh release upload $tag dist/KutijaK77.exe dist/KutijaK77-Windows-x64.zip --clobber
+            gh release upload $tag dist/KutijaK77-Setup-v1.9.0.exe dist/KutijaK77.exe dist/KutijaK77-Windows-x64.zip --clobber
           } else {
-            gh release create $tag dist/KutijaK77.exe dist/KutijaK77-Windows-x64.zip `
-              --title "Kutija K-77 $tag (Song Arranger Readout & Flicker Fix + WAV/MP3 Export)" `
-              --notes "Samostalni Windows x64 program **Kutija K-77 $tag**: ispravljen prikaz trajanja (LEN 00:00) i potpuno uklonjeno treperenje status trake u Song Arrangeru (Windows UTF-16 %s formatiranje), cist ASCII naslov prozora bez cudnih znakova, te svih 256 koraka Song Arrangera i offline Export Song u WAV ili MP3."
+            gh release create $tag dist/KutijaK77-Setup-v1.9.0.exe dist/KutijaK77.exe dist/KutijaK77-Windows-x64.zip `
+              --title "Kutija K-77 $tag (Windows 11 Installer + Custom K Badge Icon)" `
+              --notes "Sluzbeni **Windows 11 x64 instaler** (KutijaK77-Setup-v1.9.0.exe) na hrvatskom i engleskom jeziku s novom mornarskoplavom K ikonom za program, taskbar, radnu povrsinu (Desktop), Start izbornik, .k77card datoteke i cistu deinstalaciju, plus K znacka ugradena na kuciste i gornju traku sucelja Kutije K-77."
           }

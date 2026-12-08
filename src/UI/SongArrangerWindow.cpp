@@ -1,4 +1,5 @@
 #include "SongArrangerWindow.h"
+#include "KutijaAssets.h"
 #include <algorithm>
 #include <cmath>
 
@@ -592,6 +593,11 @@ SongArrangerWindow::SongArrangerWindow(SamplerEngine& engine,
                            juce::DocumentWindow::minimiseButton | juce::DocumentWindow::closeButton),
       onWindowClosed_(std::move(onWindowClosed)) {
     setUsingNativeTitleBar(true);
+    auto appIcon = juce::ImageCache::getFromMemory(
+        KutijaAssets::app_icon_png, KutijaAssets::app_icon_pngSize);
+    if (appIcon.isValid()) {
+        setIcon(appIcon);
+    }
     setContentOwned(new SongArrangerComponent(engine, std::move(onOpenExportDialog)), true);
     setResizable(true, true);
     setResizeLimits(820, 278, 2400, 340);

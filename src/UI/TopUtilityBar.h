@@ -24,6 +24,7 @@ private:
 
     SamplerEngine& engine_;
     std::function<bool(bool)> onTogglePcAudio_;
+    juce::Image appBadgeImg_;
 
     juce::TextButton   btnAudioMidi_{"Audio / MIDI"};
     juce::TextButton   btnImportAudio_{"Import Audio"};

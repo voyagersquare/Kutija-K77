@@ -1,4 +1,5 @@
 #include "MainComponent.h"
+#include "KutijaAssets.h"
 
 namespace k77 {
 
@@ -203,12 +204,15 @@ void MainComponent::openAudioMidiDialog() {
 
     juce::DialogWindow::LaunchOptions opts;
     opts.content.setOwned(selector.release());
-    opts.dialogTitle = "Kutija K-77 — Audio (ASIO / WASAPI / DirectSound) & MIDI";
+    opts.dialogTitle = "Kutija K-77 - Audio (ASIO / WASAPI / DirectSound) & MIDI";
     opts.dialogBackgroundColour = juce::Colour::fromRGB(26, 28, 32);
     opts.escapeKeyTriggersCloseButton = true;
     opts.useNativeTitleBar = true;
     opts.resizable = true;
-    opts.launchAsync();
+    if (auto* w = opts.launchAsync()) {
+        auto ic = juce::ImageCache::getFromMemory(KutijaAssets::app_icon_png, KutijaAssets::app_icon_pngSize);
+        if (ic.isValid()) w->setIcon(ic);
+    }
 }
 
 void MainComponent::openImportAudioDialog() {
@@ -235,12 +239,16 @@ void MainComponent::openImportAudioDialog() {
 
     juce::DialogWindow::LaunchOptions opts;
     opts.content.setOwned(content.release());
-    opts.dialogTitle = "Kutija K-77 — Import Audio (Click file to preview)";
+    opts.dialogTitle = "Kutija K-77 - Import Audio (Click file to preview)";
     opts.dialogBackgroundColour = juce::Colour::fromRGB(22, 24, 28);
     opts.escapeKeyTriggersCloseButton = true;
     opts.useNativeTitleBar = true;
     opts.resizable = true;
     importDialog_ = opts.launchAsync();
+    if (importDialog_ != nullptr) {
+        auto ic = juce::ImageCache::getFromMemory(KutijaAssets::app_icon_png, KutijaAssets::app_icon_pngSize);
+        if (ic.isValid()) importDialog_->setIcon(ic);
+    }
 }
 
 void MainComponent::openExportWavDialog() {
@@ -300,6 +308,10 @@ void MainComponent::openExportSongDialog(bool defaultToArranger) {
     opts.useNativeTitleBar = true;
     opts.resizable = false;
     songExportDialog_ = opts.launchAsync();
+    if (songExportDialog_ != nullptr) {
+        auto ic = juce::ImageCache::getFromMemory(KutijaAssets::app_icon_png, KutijaAssets::app_icon_pngSize);
+        if (ic.isValid()) songExportDialog_->setIcon(ic);
+    }
 }
 
 void MainComponent::openSongArrangerWindow() {

@@ -53,7 +53,7 @@ else()
     target_compile_options(shine_mp3 PRIVATE -w)
 endif()
 
-# Embed Blender-rendered UI assets directly into the standalone executable
+# Embed Blender-rendered UI assets & K app emblem directly into the standalone executable
 juce_add_binary_data(KutijaAssets
     HEADER_NAME "KutijaAssets.h"
     NAMESPACE   KutijaAssets
@@ -61,6 +61,7 @@ juce_add_binary_data(KutijaAssets
         assets/ui/faceplate_base.png
         assets/ui/knob_selector.png
         assets/ui/knob_pot.png
+        assets/ui/app_icon.png
         assets/ui/layout.json
 )
 
@@ -118,7 +119,9 @@ endif()
 juce_add_gui_app(KutijaK77
     PRODUCT_NAME "Kutija K-77"
     COMPANY_NAME "VoyagerSquare"
-    VERSION      1.8.1
+    VERSION      1.9.0
+    ICON_BIG     "${CMAKE_CURRENT_SOURCE_DIR}/assets/ui/app_icon.png"
+    ICON_SMALL   "${CMAKE_CURRENT_SOURCE_DIR}/assets/ui/app_icon_small.png"
 )
 
 target_sources(KutijaK77 PRIVATE
@@ -137,7 +140,7 @@ target_compile_definitions(KutijaK77 PRIVATE
     JUCE_WEB_BROWSER=0
     JUCE_USE_CURL=0
     JUCE_APPLICATION_NAME_STRING="Kutija K-77"
-    JUCE_APPLICATION_VERSION_STRING="1.8.1"
+    JUCE_APPLICATION_VERSION_STRING="1.9.0"
     JUCE_ASIO=$<IF:$<BOOL:${WIN32}>,1,0>
     JUCE_WASAPI=1
     JUCE_DIRECTSOUND=1

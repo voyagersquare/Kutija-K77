@@ -26,6 +26,8 @@ void HardwareFaceplate::loadAssetsAndLayout() {
         KutijaAssets::knob_selector_png, KutijaAssets::knob_selector_pngSize);
     potKnobImg_ = juce::ImageCache::getFromMemory(
         KutijaAssets::knob_pot_png, KutijaAssets::knob_pot_pngSize);
+    appBadgeImg_ = juce::ImageCache::getFromMemory(
+        KutijaAssets::app_icon_png, KutijaAssets::app_icon_pngSize);
 
     const juce::String jsonText = juce::String::fromUTF8(
         KutijaAssets::layout_json, KutijaAssets::layout_jsonSize);
@@ -249,6 +251,19 @@ void HardwareFaceplate::paint(juce::Graphics& g) {
     if (baseImg_.isValid()) {
         g.setImageResamplingQuality(juce::Graphics::highResamplingQuality);
         g.drawImage(baseImg_, fp);
+    }
+
+    // 1b. Kutija K-77 Signature Navy-Blue K Emblem right beside the embossed KUTIJA K-77 logo
+    if (appBadgeImg_.isValid()) {
+        const float diam = fp.getHeight() * 0.078f;
+        const float cx   = fp.getX() + fp.getWidth()  * 0.305f;
+        const float cy   = fp.getY() + fp.getHeight() * 0.143f;
+        const juce::Rectangle<float> badgeRect(cx - diam * 0.5f, cy - diam * 0.5f, diam, diam);
+        // Subtle recessed dark bezel shadow for realistic hardware look
+        g.setColour(juce::Colours::black.withAlpha(0.55f));
+        g.fillEllipse(badgeRect.expanded(1.5f).translated(0.0f, 1.5f));
+        g.setImageResamplingQuality(juce::Graphics::highResamplingQuality);
+        g.drawImage(appBadgeImg_, badgeRect);
     }
 
     // 2. Live 6-Digit Crimson 7-Segment LED Display
