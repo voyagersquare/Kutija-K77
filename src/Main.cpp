@@ -4,7 +4,7 @@
 class KutijaK77Application : public juce::JUCEApplication {
 public:
     const juce::String getApplicationName() override    { return "Kutija K-77"; }
-    const juce::String getApplicationVersion() override { return "1.8.0"; }
+    const juce::String getApplicationVersion() override { return "1.8.1"; }
     bool moreThanOneInstanceAllowed() override          { return true; }
 
     void initialise(const juce::String&) override {

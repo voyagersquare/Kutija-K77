@@ -271,14 +271,14 @@ private:
 
     void showSongPopupMenu(int stepIdx) {
         juce::PopupMenu menu;
-        menu.addSectionHeader("Step " + juce::String(stepIdx + 1) + "  —  Assign Song");
+        menu.addSectionHeader("Step " + juce::String(stepIdx + 1) + " - Assign Song");
 
         const int currentAssigned = engine_.getArrangerStep(stepIdx);
         for (int s = 0; s < kNumSongs; ++s) {
             const auto sum = engine_.getSongSummary(s);
             const juce::String label = "SONG " + juce::String(s + 1) +
-                                       "   (" + juce::String(sum.barLength) + " bars · " +
-                                       juce::String(sum.bpm, 0) + " BPM · " +
+                                       "   (" + juce::String(sum.barLength) + " bars | " +
+                                       juce::String(sum.bpm, 0) + " BPM | " +
                                        juce::String(sum.eventCount) + " notes)";
             menu.addItem(s + 1, label, true, currentAssigned == s);
         }
@@ -384,8 +384,9 @@ SongArrangerComponent::SongArrangerComponent(SamplerEngine& engine,
     stepStrip_ = std::make_unique<StepStripComponent>(
         engine_, activeBrushSong_,
         [this] {
+            cachedReadout_.clear();
             updateTransportUi();
-            repaint();
+            repaint(0, 0, getWidth(), 72);
         });
     viewport_.setViewedComponent(stepStrip_.get(), false);
     viewport_.setScrollBarsShown(false, true, false, true);
@@ -420,18 +421,29 @@ void SongArrangerComponent::updateTransportUi() {
     const bool playing = snap.arrangerPlaying;
     const bool loopOn  = engine_.isArrangerLoop();
 
-    btnPlayStop_.setButtonText(playing ? "STOP" : "PLAY");
-    btnPlayStop_.setColour(juce::TextButton::buttonColourId,
-                           playing ? kLedRed : juce::Colour::fromRGB(44, 150, 70));
-    btnPlayStop_.setColour(juce::TextButton::textColourOffId, juce::Colours::white);
+    if (!uiInitialized_ || playing != cachedPlayingUi_) {
+        cachedPlayingUi_ = playing;
+        btnPlayStop_.setButtonText(playing ? "STOP" : "PLAY");
+        btnPlayStop_.setColour(juce::TextButton::buttonColourId,
+                               playing ? kLedRed : juce::Colour::fromRGB(44, 150, 70));
+        btnPlayStop_.setColour(juce::TextButton::textColourOffId, juce::Colours::white);
+    }
 
-    btnLoop_.setButtonText(loopOn ? "LOOP: ON" : "LOOP: OFF");
-    btnLoop_.setColour(juce::TextButton::buttonColourId, loopOn ? kOrangeAccent : kBgControl);
-    btnLoop_.setColour(juce::TextButton::textColourOffId, loopOn ? juce::Colours::black : kTextLight);
+    if (!uiInitialized_ || loopOn != cachedLoopUi_) {
+        cachedLoopUi_ = loopOn;
+        btnLoop_.setButtonText(loopOn ? "LOOP: ON" : "LOOP: OFF");
+        btnLoop_.setColour(juce::TextButton::buttonColourId, loopOn ? kOrangeAccent : kBgControl);
+        btnLoop_.setColour(juce::TextButton::textColourOffId, loopOn ? juce::Colours::black : kTextLight);
+    }
 
-    btnFollow_.setColour(juce::TextButton::buttonColourId,
-                         autoFollow_ ? juce::Colour::fromRGB(52, 76, 62) : kBgControl);
-    btnFollow_.setColour(juce::TextButton::textColourOffId, autoFollow_ ? kLedGreen : kTextMuted);
+    if (!uiInitialized_ || autoFollow_ != cachedFollowUi_) {
+        cachedFollowUi_ = autoFollow_;
+        btnFollow_.setColour(juce::TextButton::buttonColourId,
+                             autoFollow_ ? juce::Colour::fromRGB(52, 76, 62) : kBgControl);
+        btnFollow_.setColour(juce::TextButton::textColourOffId, autoFollow_ ? kLedGreen : kTextMuted);
+    }
+
+    uiInitialized_ = true;
 }
 
 bool SongArrangerComponent::keyPressed(const juce::KeyPress& key) {
@@ -462,8 +474,27 @@ void SongArrangerComponent::timerCallback() {
     }
 
     updateTransportUi();
-    repaint(0, 0, getWidth(), 78);
-    repaint(0, getHeight() - 32, getWidth(), 32);
+
+    // Build exact readout string safely (no printf %s / wchar_t mismatch!) and repaint ONLY if text changed!
+    const int usedSteps = engine_.getArrangerUsedCount();
+    const double totalDur = engine_.getArrangerDurationSeconds();
+    juce::String nextReadout;
+    if (isPlaying_ && currentStep_ >= 0) {
+        nextReadout = "STEP " + juce::String(currentStep_ + 1).paddedLeft('0', 3) +
+                      "  |  SONG " + juce::String(currentSong_ + 1) +
+                      "  |  BAR " + juce::String(std::max(1, currentBar_)) + "." + juce::String(std::max(1, currentBeat_)) +
+                      "  |  " + juce::String(std::round(currentBpm_), 0) + " BPM" +
+                      "  |  " + formatDuration(totalDur);
+    } else {
+        nextReadout = "READY  |  " + juce::String(usedSteps) + " / 256 STEPS" +
+                      "  |  LEN " + formatDuration(totalDur) +
+                      "  |  BRUSH: SONG " + juce::String(activeBrushSong_ + 1);
+    }
+
+    if (nextReadout != cachedReadout_) {
+        cachedReadout_ = nextReadout;
+        repaint(14, 32, 425, 30);
+    }
 }
 
 void SongArrangerComponent::paint(juce::Graphics& g) {
@@ -481,33 +512,22 @@ void SongArrangerComponent::paint(juce::Graphics& g) {
     g.setFont(juce::Font(juce::FontOptions(17.0f, juce::Font::bold)));
     g.drawText("KUTIJA K-77  //  SONG ARRANGER (256 STEPS)", 16, 8, 420, 22, juce::Justification::centredLeft);
 
-    // Recessed Crimson LED Status Readout
+    // Recessed Crimson/Green LED Status Readout
     juce::Rectangle<int> ledBox(16, 34, 415, 26);
     g.setColour(juce::Colour::fromRGB(10, 11, 13));
     g.fillRoundedRectangle(ledBox.toFloat(), 4.0f);
     g.setColour(kBorderMetal);
     g.drawRoundedRectangle(ledBox.toFloat(), 4.0f, 1.0f);
 
-    const int usedSteps = engine_.getArrangerUsedCount();
-    const double totalDur = engine_.getArrangerDurationSeconds();
-
-    juce::String readout;
-    if (isPlaying_ && currentStep_ >= 0) {
-        readout = juce::String::formatted("STEP %03d  |  SONG %d  |  BAR %d.%d  |  %.0f BPM  |  %s",
-                                          currentStep_ + 1,
-                                          currentSong_ + 1,
-                                          std::max(1, currentBar_),
-                                          std::max(1, currentBeat_),
-                                          currentBpm_,
-                                          formatDuration(totalDur).toRawUTF8());
-        g.setColour(kLedGreen);
-    } else {
-        readout = juce::String::formatted("READY  |  %d / 256 STEPS  |  LEN %s  |  BRUSH: SONG %d",
-                                          usedSteps,
-                                          formatDuration(totalDur).toRawUTF8(),
-                                          activeBrushSong_ + 1);
-        g.setColour(kLedRed);
+    juce::String readout = cachedReadout_;
+    if (readout.isEmpty()) {
+        const int usedSteps = engine_.getArrangerUsedCount();
+        const double totalDur = engine_.getArrangerDurationSeconds();
+        readout = "READY  |  " + juce::String(usedSteps) + " / 256 STEPS" +
+                  "  |  LEN " + formatDuration(totalDur) +
+                  "  |  BRUSH: SONG " + juce::String(activeBrushSong_ + 1);
     }
+    g.setColour((isPlaying_ && currentStep_ >= 0) ? kLedGreen : kLedRed);
     g.setFont(juce::Font(juce::FontOptions(13.0f, juce::Font::bold)));
     g.drawText(readout, ledBox.reduced(8, 0), juce::Justification::centredLeft);
 
@@ -567,7 +587,7 @@ void SongArrangerComponent::resized() {
 SongArrangerWindow::SongArrangerWindow(SamplerEngine& engine,
                                        std::function<void()> onOpenExportDialog,
                                        std::function<void()> onWindowClosed)
-    : juce::DocumentWindow("Kutija K-77  —  Playlist Song Arranger (256 Steps)",
+    : juce::DocumentWindow("Kutija K-77 - Playlist Song Arranger (256 Steps)",
                            kBgChassis,
                            juce::DocumentWindow::minimiseButton | juce::DocumentWindow::closeButton),
       onWindowClosed_(std::move(onWindowClosed)) {

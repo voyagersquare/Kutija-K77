@@ -55,13 +55,18 @@ private:
     juce::Viewport                       viewport_;
     std::unique_ptr<StepStripComponent>  stepStrip_;
 
-    // Cached snapshot info for header LED readout
-    bool   isPlaying_    = false;
-    int    currentStep_  = -1;
-    int    currentSong_  = 0;
-    int    currentBar_   = 1;
-    int    currentBeat_  = 1;
-    double currentBpm_   = 120.0;
+    // Cached snapshot info for header LED readout (repaints only when changed)
+    bool         isPlaying_       = false;
+    int          currentStep_     = -1;
+    int          currentSong_     = 0;
+    int          currentBar_      = 1;
+    int          currentBeat_     = 1;
+    double       currentBpm_      = 120.0;
+    juce::String cachedReadout_;
+    bool         cachedPlayingUi_ = false;
+    bool         cachedLoopUi_    = true;
+    bool         cachedFollowUi_  = true;
+    bool         uiInitialized_   = false;
 };
 
 class SongArrangerWindow : public juce::DocumentWindow {

@@ -49,12 +49,12 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         shell: pwsh
         run: |
-          $tag = if ("${{ github.ref }}".StartsWith("refs/tags/")) { "${{ github.ref_name }}" } else { "v1.8.0" }
+          $tag = if ("${{ github.ref }}".StartsWith("refs/tags/")) { "${{ github.ref_name }}" } else { "v1.8.1" }
           gh release view $tag 2>$null
           if ($LASTEXITCODE -eq 0) {
             gh release upload $tag dist/KutijaK77.exe dist/KutijaK77-Windows-x64.zip --clobber
           } else {
             gh release create $tag dist/KutijaK77.exe dist/KutijaK77-Windows-x64.zip `
-              --title "Kutija K-77 $tag (256-Step Song Arranger & WAV/MP3 Song Export)" `
-              --notes "Samostalni Windows x64 program **Kutija K-77 $tag**: automatski skocni **Song Arranger (256 koraka)** u stilu FL Studio step sekvencera (jedan red, boje Kutije K-77) cim se ukljuci **PLAYLIST** - desni klik na korak otvara izbornik SONG 1-8, Shift + lijevi klik brise korak, svira neprekidno dok je prozor otvoren - plus potpuni **Export Song u WAV ili MP3** (16/24/32-bit WAV, 128-320 kbps MP3 s ID3v2.3 i RIFF INFO oznakama, naziv pjesme, autor, album, sample rate, mono/stereo, FX, normalizacija i release tail)."
+              --title "Kutija K-77 $tag (Song Arranger Readout & Flicker Fix + WAV/MP3 Export)" `
+              --notes "Samostalni Windows x64 program **Kutija K-77 $tag**: ispravljen prikaz trajanja (LEN 00:00) i potpuno uklonjeno treperenje status trake u Song Arrangeru (Windows UTF-16 %s formatiranje), cist ASCII naslov prozora bez cudnih znakova, te svih 256 koraka Song Arrangera i offline Export Song u WAV ili MP3."
           }

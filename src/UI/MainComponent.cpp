@@ -294,7 +294,7 @@ void MainComponent::openExportSongDialog(bool defaultToArranger) {
 
     juce::DialogWindow::LaunchOptions opts;
     opts.content.setOwned(content.release());
-    opts.dialogTitle = "Kutija K-77 — Export Song (WAV / MP3)";
+    opts.dialogTitle = "Kutija K-77 - Export Song (WAV / MP3)";
     opts.dialogBackgroundColour = juce::Colour::fromRGB(16, 17, 19);
     opts.escapeKeyTriggersCloseButton = true;
     opts.useNativeTitleBar = true;
